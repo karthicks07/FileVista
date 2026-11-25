@@ -1,169 +1,133 @@
-
-import { useState } from "react";
+import { ReactNode, useState } from "react";
+import { useElementSize } from "../utils/useElementSize";
+import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./ImagePreview.css";
 
 interface ImagePreviewProps {
     url: string;
     fileName: string;
+    /** 1 = 100 %. */
+    zoom: number;
 }
 
-type ImageFitMode = "fit" | "actual";
+interface NaturalSize {
+    width: number;
+    height: number;
+}
 
-export function ImagePreview({ url, fileName }: ImagePreviewProps) {
-    const [zoom, setZoom] = useState(1);
+export function ImagePreview({ url, fileName, zoom }: ImagePreviewProps): ReactNode {
+    const [bodyRef, bodySize] = useElementSize<HTMLDivElement>();
     const [rotation, setRotation] = useState(0);
-    const [fitMode, setFitMode] = useState<ImageFitMode>("fit");
-    const [loaded, setLoaded] = useState(false);
+    const [natural, setNatural] = useState<NaturalSize | null>(null);
     const [error, setError] = useState(false);
 
-    const zoomIn = () => {
-        setFitMode("actual");
-        setZoom(current => Math.min(5, current + 0.25));
-    };
-
-    const zoomOut = () => {
-        setFitMode("actual");
-        setZoom(current => Math.max(0.25, current - 0.25));
-    };
-
-    const rotateLeft = () => {
-        setRotation(current => (current - 90 + 360) % 360);
-    };
-
-    const rotateRight = () => {
-        setRotation(current => (current + 90) % 360);
-    };
-
-    const fitToScreen = () => {
-        setFitMode("fit");
-        setZoom(1);
-    };
-
-    const actualSize = () => {
-        setFitMode("actual");
-        setZoom(1);
-    };
-
-    const resetView = () => {
-        setZoom(1);
-        setRotation(0);
-        setFitMode("fit");
-    };
+    const rotateLeft = (): void => setRotation(current => (current + 270) % 360);
+    const rotateRight = (): void => setRotation(current => (current + 90) % 360);
 
     if (error) {
         return (
-            <div className="ufv-image-error">
-                <div className="ufv-image-error-icon">!</div>
-                <h3>Unable to display image</h3>
-                <p>
-                    The image could not be loaded. Check the file format,
-                    file permissions, and Mendix file response.
-                </p>
+            <div className="ufv-viewer ufv-image-viewer">
+                <div className="ufv-viewer-body">
+                    <ViewerError
+                        title="Unable to display image"
+                        message="The image could not be loaded. Check the file format, file permissions and the Mendix file response."
+                    />
+                </div>
             </div>
         );
     }
 
+    // SVGs without explicit dimensions report 0 x 0; fall back to the frame size.
+    const imageWidth = natural?.width || bodySize.width || 300;
+    const imageHeight = natural?.height || bodySize.height || 150;
+    const sideways = rotation % 180 !== 0;
+    const boxWidth = sideways ? imageHeight : imageWidth;
+    const boxHeight = sideways ? imageWidth : imageHeight;
+
+    // 100 % = real size, or shrunk to fit the viewer when the image is larger.
+    const fitScale =
+        bodySize.width > 0 && bodySize.height > 0
+            ? Math.min(1, bodySize.width / boxWidth, bodySize.height / boxHeight)
+            : 1;
+    const scale = fitScale * zoom;
+
     return (
-        <div className="ufv-image-viewer">
-            <div className="ufv-image-toolbar">
-                <div className="ufv-image-toolbar-group">
-                    <button
-                        type="button"
-                        onClick={zoomOut}
-                        disabled={zoom <= 0.25}
-                        title="Zoom out"
-                        aria-label="Zoom out"
-                    >
-                        −
-                    </button>
-
-                    <span className="ufv-image-zoom-value">
-                        {Math.round(zoom * 100)}%
+        <div className="ufv-viewer ufv-image-viewer">
+            <div className="ufv-viewer-bar">
+                <div className="ufv-viewer-bar-group">
+                    <span className="ufv-viewer-badge">IMAGE</span>
+                    <span className="ufv-viewer-label" title={fileName}>
+                        {fileName}
                     </span>
-
-                    <button
-                        type="button"
-                        onClick={zoomIn}
-                        disabled={zoom >= 5}
-                        title="Zoom in"
-                        aria-label="Zoom in"
-                    >
-                        +
-                    </button>
                 </div>
 
-                <div className="ufv-image-toolbar-group">
+                <div className="ufv-viewer-bar-group">
                     <button
                         type="button"
-                        onClick={fitToScreen}
-                        className={fitMode === "fit" ? "active" : ""}
-                        title="Fit to screen"
-                    >
-                        Fit
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={actualSize}
-                        className={fitMode === "actual" ? "active" : ""}
-                        title="Actual size"
-                    >
-                        100%
-                    </button>
-                </div>
-
-                <div className="ufv-image-toolbar-group">
-                    <button
-                        type="button"
+                        className="ufv-viewer-button"
                         onClick={rotateLeft}
+                        disabled={!natural}
                         title="Rotate left"
                         aria-label="Rotate left"
                     >
-                        ↶
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 4v6h6" />
+                            <path d="M3.5 15a9 9 0 1 0 2.1-9.4L3 10" />
+                        </svg>
                     </button>
 
                     <button
                         type="button"
+                        className="ufv-viewer-button"
                         onClick={rotateRight}
+                        disabled={!natural}
                         title="Rotate right"
                         aria-label="Rotate right"
                     >
-                        ↷
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={resetView}
-                        title="Reset image"
-                    >
-                        Reset
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M21 4v6h-6" />
+                            <path d="M20.5 15a9 9 0 1 1-2.1-9.4L21 10" />
+                        </svg>
                     </button>
                 </div>
             </div>
 
-            <div className="ufv-image-canvas">
-                {!loaded && (
-                    <div className="ufv-image-loading">
-                        Loading image...
-                    </div>
-                )}
+            <div
+                className="ufv-viewer-body ufv-viewer-body--stage ufv-viewer-body--center ufv-image-body"
+                ref={bodyRef}
+            >
+                {!natural && <ViewerStatus message={`Loading ${fileName}...`} />}
 
-                <img
-                    src={url}
-                    alt={fileName}
-                    className={`ufv-image-content ${
-                        fitMode === "fit" ? "ufv-image-fit" : "ufv-image-actual"
-                    }`}
+                <div
+                    className="ufv-viewer-center-item ufv-image-frame"
                     style={{
-                        transform: `scale(${zoom}) rotate(${rotation}deg)`
+                        width: Math.round(boxWidth * scale),
+                        height: Math.round(boxHeight * scale),
+                        visibility: natural ? "visible" : "hidden"
                     }}
-                    onLoad={() => setLoaded(true)}
-                    onError={() => {
-                        setLoaded(false);
-                        setError(true);
-                    }}
-                    draggable={false}
-                />
+                >
+                    <img
+                        src={url}
+                        alt={fileName}
+                        className="ufv-image-content"
+                        style={{
+                            width: imageWidth * scale,
+                            height: imageHeight * scale,
+                            transform: `translate(-50%, -50%) rotate(${rotation}deg)`
+                        }}
+                        onLoad={event => {
+                            const image = event.currentTarget;
+                            setNatural({ width: image.naturalWidth, height: image.naturalHeight });
+                        }}
+                        onError={() => setError(true)}
+                        draggable={false}
+                    />
+                </div>
+            </div>
+
+            <div className="ufv-viewer-footer">
+                <span>{natural?.width ? `${natural.width} × ${natural.height} px` : ""}</span>
+                <span>{natural ? `${Math.round(scale * 100)}% of actual size` : ""}</span>
             </div>
         </div>
     );

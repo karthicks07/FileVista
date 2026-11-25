@@ -1,15 +1,21 @@
-
-import { useEffect, useMemo, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github.css";
+import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
+import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./TextCodePreview.css";
 
 interface TextCodePreviewProps {
     url: string;
     fileName: string;
+    /** 1 = 100 %. */
+    zoom: number;
 }
 
 const MAX_PREVIEW_SIZE = 5 * 1024 * 1024;
+/** Syntax highlighting very large files freezes the browser. */
+const MAX_HIGHLIGHT_SIZE = 1024 * 1024;
+const BASE_FONT_SIZE = 12;
 
 const LANGUAGE_MAP: Record<string, string> = {
     js: "javascript",
@@ -30,20 +36,31 @@ const LANGUAGE_MAP: Record<string, string> = {
     txt: "plaintext"
 };
 
-export function TextCodePreview({
-    url,
-    fileName
-}: TextCodePreviewProps) {
+const LANGUAGE_LABELS: Record<string, string> = {
+    javascript: "JavaScript",
+    typescript: "TypeScript",
+    python: "Python",
+    xml: "XML / HTML",
+    json: "JSON",
+    css: "CSS",
+    java: "Java",
+    sql: "SQL",
+    c: "C",
+    cpp: "C++",
+    markdown: "Markdown",
+    plaintext: "Plain text"
+};
+
+export function TextCodePreview({ url, fileName, zoom }: TextCodePreviewProps): ReactNode {
     const [content, setContent] = useState("");
+    const [byteLength, setByteLength] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [wrapLines, setWrapLines] = useState(false);
     const [copyMessage, setCopyMessage] = useState("");
+    const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-    const extension = fileName.includes(".")
-        ? fileName.split(".").pop()?.toLowerCase() ?? ""
-        : "";
-
+    const extension = fileName.includes(".") ? fileName.split(".").pop()?.toLowerCase() ?? "" : "";
     const language = LANGUAGE_MAP[extension] ?? "plaintext";
     const isCode = language !== "plaintext" && language !== "markdown";
 
@@ -51,74 +68,35 @@ export function TextCodePreview({
         let cancelled = false;
         const controller = new AbortController();
 
-        const loadText = async () => {
+        const loadText = async (): Promise<void> => {
             setLoading(true);
             setError("");
             setContent("");
 
             try {
-                const fileUrl = new URL(url, window.location.href);
-
-                if (fileUrl.origin !== window.location.origin) {
-                    throw new Error(
-                        "The file URL must belong to the current Mendix application."
-                    );
-                }
-
-                const response = await fetch(fileUrl.toString(), {
-                    method: "GET",
-                    credentials: "same-origin",
-                    signal: controller.signal
+                const buffer = await fetchFileBuffer(url, controller.signal, {
+                    maxBytes: MAX_PREVIEW_SIZE
                 });
-
-                if (!response.ok) {
-                    throw new Error(
-                        `File request failed with HTTP ${response.status}.`
-                    );
-                }
-
-                const declaredLength = Number(
-                    response.headers.get("content-length") ?? 0
-                );
-
-                if (declaredLength > MAX_PREVIEW_SIZE) {
-                    throw new Error(
-                        "The file is larger than the 5 MB preview limit. Download it to view the complete content."
-                    );
-                }
-
-                const buffer = await response.arrayBuffer();
 
                 if (cancelled) {
                     return;
                 }
 
-                if (buffer.byteLength > MAX_PREVIEW_SIZE) {
-                    throw new Error(
-                        "The file is larger than the 5 MB preview limit. Download it to view the complete content."
-                    );
-                }
-
-                const text = new TextDecoder("utf-8").decode(buffer);
+                const text = new TextDecoder("utf-8").decode(buffer).replace(/\r\n?/g, "\n");
 
                 setContent(text);
+                setByteLength(buffer.byteLength);
                 setLoading(false);
             } catch (reason: unknown) {
                 if (!cancelled) {
                     console.error("Text preview failed:", reason);
-
-                    const message =
-                        reason instanceof Error
-                            ? reason.message
-                            : "Unknown error";
-
-                    setError(`Unable to preview file: ${message}`);
+                    setError(`Unable to preview the file: ${getErrorMessage(reason)}`);
                     setLoading(false);
                 }
             }
         };
 
-        void loadText();
+        loadText().catch(() => undefined);
 
         return () => {
             cancelled = true;
@@ -126,139 +104,83 @@ export function TextCodePreview({
         };
     }, [url]);
 
-    const highlightedLines = useMemo(() => {
-        const sourceLines = content.split(/\r\n|\r|\n/);
+    useEffect(() => () => clearTimeout(copyTimeoutRef.current), []);
 
-        if (!isCode) {
-            return sourceLines.map(line => ({
-                html: escapeHtml(line),
-                plain: true
-            }));
+    const lines = useMemo(() => {
+        if (isCode && content.length <= MAX_HIGHLIGHT_SIZE) {
+            try {
+                return splitHighlightedLines(hljs.highlight(content, { language }).value);
+            } catch (reason) {
+                console.warn("Syntax highlighting failed:", reason);
+            }
         }
 
-        try {
-            const highlighted = hljs.highlight(content, {
-                language
-            }).value;
-
-            return highlighted.split("\n").map(line => ({
-                html: line || "&nbsp;",
-                plain: false
-            }));
-        } catch (reason) {
-            console.warn("Syntax highlighting failed:", reason);
-
-            return sourceLines.map(line => ({
-                html: escapeHtml(line),
-                plain: true
-            }));
-        }
+        return content.split("\n").map(escapeHtml);
     }, [content, language, isCode]);
 
-    const copyContent = async () => {
+    const copyContent = async (): Promise<void> => {
         try {
             await navigator.clipboard.writeText(content);
             setCopyMessage("Copied");
-
-            window.setTimeout(() => {
-                setCopyMessage("");
-            }, 2000);
         } catch (reason) {
             console.error("Unable to copy file content:", reason);
             setCopyMessage("Copy failed");
-
-            window.setTimeout(() => {
-                setCopyMessage("");
-            }, 2000);
         }
+
+        clearTimeout(copyTimeoutRef.current);
+        copyTimeoutRef.current = setTimeout(() => setCopyMessage(""), 2000);
     };
 
-    if (loading) {
+    if (loading || error) {
         return (
-            <div className="ufv-text-viewer">
-                <div className="ufv-text-status">
-                    <span className="ufv-text-spinner" />
-                    Loading {fileName}...
-                </div>
-            </div>
-        );
-    }
-
-    if (error) {
-        return (
-            <div className="ufv-text-viewer">
-                <div className="ufv-text-error">
-                    <h3>File Preview Error</h3>
-                    <p>{error}</p>
+            <div className="ufv-viewer ufv-text-viewer">
+                <div className="ufv-viewer-body">
+                    {loading && <ViewerStatus message={`Loading ${fileName}...`} />}
+                    {error && <ViewerError title="File preview error" message={error} />}
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="ufv-text-viewer">
-            <div className="ufv-text-toolbar">
-                <div className="ufv-text-language">
-                    <span className="ufv-text-language-badge">
-                        {extension.toUpperCase() || "TEXT"}
-                    </span>
-
-                    <span className="ufv-text-language-name">
-                        {language === "plaintext"
-                            ? "Plain Text"
-                            : language.charAt(0).toUpperCase() +
-                              language.slice(1)}
-                    </span>
+        <div className="ufv-viewer ufv-text-viewer">
+            <div className="ufv-viewer-bar">
+                <div className="ufv-viewer-bar-group">
+                    <span className="ufv-viewer-badge">{extension.toUpperCase() || "TEXT"}</span>
+                    <span className="ufv-viewer-label">{LANGUAGE_LABELS[language] ?? language}</span>
                 </div>
 
-                <div className="ufv-text-actions">
+                <div className="ufv-viewer-bar-group">
                     <button
                         type="button"
                         onClick={() => setWrapLines(current => !current)}
-                        className={
-                            wrapLines
-                                ? "ufv-text-action active"
-                                : "ufv-text-action"
-                        }
+                        className={wrapLines ? "ufv-viewer-button active" : "ufv-viewer-button"}
+                        aria-pressed={wrapLines}
                     >
-                        Word Wrap
+                        Word wrap
                     </button>
 
-                    <button
-                        type="button"
-                        onClick={copyContent}
-                        className="ufv-text-action"
-                    >
+                    <button type="button" onClick={copyContent} className="ufv-viewer-button">
                         {copyMessage || "Copy"}
                     </button>
                 </div>
             </div>
 
             <div
-                className={
-                    wrapLines
-                        ? "ufv-text-code-area wrap-lines"
-                        : "ufv-text-code-area"
-                }
+                className={wrapLines ? "ufv-viewer-body ufv-text-body wrap-lines" : "ufv-viewer-body ufv-text-body"}
+                tabIndex={0}
+                aria-label={fileName}
             >
-                <table className="ufv-text-code-table">
+                {/* Zoom scales the font size, so wrapped text re-flows to the frame width. */}
+                <table className="ufv-text-code-table" style={{ fontSize: BASE_FONT_SIZE * zoom }}>
                     <tbody>
-                        {highlightedLines.map((line, index) => (
+                        {lines.map((line, index) => (
                             <tr key={index}>
-                                <td className="ufv-text-line-number">
-                                    {index + 1}
-                                </td>
-
+                                <td className="ufv-text-line-number">{index + 1}</td>
                                 <td className="ufv-text-code-cell">
                                     <code
-                                        className={
-                                            line.plain
-                                                ? "ufv-text-plain"
-                                                : "hljs"
-                                        }
-                                        dangerouslySetInnerHTML={{
-                                            __html: line.html
-                                        }}
+                                        className={isCode ? "hljs" : "ufv-text-plain"}
+                                        dangerouslySetInnerHTML={{ __html: line }}
                                     />
                                 </td>
                             </tr>
@@ -267,14 +189,47 @@ export function TextCodePreview({
                 </table>
             </div>
 
-            <div className="ufv-text-footer">
-                <span>{highlightedLines.length} lines</span>
-                <span>
-                    {(new Blob([content]).size / 1024).toFixed(2)} KB
-                </span>
+            <div className="ufv-viewer-footer">
+                <span>{lines.length === 1 ? "1 line" : `${lines.length} lines`}</span>
+                <span>{formatBytes(byteLength)}</span>
             </div>
         </div>
     );
+}
+
+/**
+ * highlight.js returns one HTML string in which a <span> may cover several
+ * lines (block comments, template strings). Splitting it naively on "\n"
+ * leaves unbalanced tags per row and loses the colouring. Close the open
+ * spans at the end of every line and re-open them on the next one.
+ */
+function splitHighlightedLines(html: string): string[] {
+    const lines: string[] = [];
+    const openTags: string[] = [];
+    const tokenPattern = /(<span[^>]*>)|(<\/span>)|(\n)/g;
+    let current = "";
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = tokenPattern.exec(html)) !== null) {
+        current += html.slice(lastIndex, match.index);
+
+        if (match[1]) {
+            openTags.push(match[1]);
+            current += match[1];
+        } else if (match[2]) {
+            openTags.pop();
+            current += match[2];
+        } else {
+            lines.push(current + "</span>".repeat(openTags.length));
+            current = openTags.join("");
+        }
+
+        lastIndex = tokenPattern.lastIndex;
+    }
+
+    lines.push(current + html.slice(lastIndex));
+    return lines;
 }
 
 function escapeHtml(value: string): string {
@@ -284,4 +239,16 @@ function escapeHtml(value: string): string {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+function formatBytes(bytes: number): string {
+    if (bytes < 1024) {
+        return `${bytes} B`;
+    }
+
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }

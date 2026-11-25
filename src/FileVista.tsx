@@ -1,6 +1,6 @@
-
 import { Component, CSSProperties, ReactNode, createRef } from "react";
-import { FileValue } from "mendix";
+import classNames from "classnames";
+import { FileValue, ValueStatus } from "mendix";
 import { FileVistaContainerProps } from "../typings/FileVistaProps";
 import { PdfPreview } from "./components/PdfPreview";
 import { ImagePreview } from "./components/ImagePreview";
@@ -9,6 +9,7 @@ import { DocxPreview } from "./components/DocxPreview";
 import { SpreadsheetPreview } from "./components/SpreadsheetPreview";
 import { PresentationPreview } from "./components/PresentationPreview";
 import { TextCodePreview } from "./components/TextCodePreview";
+import { ViewerMessage, ViewerStatus } from "./components/ViewerShell";
 import "./ui/FileVista.css";
 
 type FileCategory =
@@ -26,14 +27,117 @@ type FileCategory =
 
 interface FileVistaState {
     isFullscreen: boolean;
+    /** Percentage, 100 = fitted / actual size. */
     zoom: number;
     refreshKey: number;
 }
 
-export class FileVista extends Component<
-    FileVistaContainerProps,
-    FileVistaState
-> {
+/** Zoom levels used by the toolbar buttons (percent). */
+const ZOOM_LEVELS = [50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+const MIN_ZOOM = ZOOM_LEVELS[0];
+const MAX_ZOOM = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
+
+const CATEGORIES: Record<string, FileCategory> = {
+    pdf: "pdf",
+
+    png: "image",
+    jpg: "image",
+    jpeg: "image",
+    gif: "image",
+    bmp: "image",
+    webp: "image",
+    svg: "image",
+    ico: "image",
+
+    mp4: "video",
+    webm: "video",
+    ogv: "video",
+    mov: "video",
+
+    mp3: "audio",
+    wav: "audio",
+    ogg: "audio",
+    m4a: "audio",
+    aac: "audio",
+
+    doc: "document",
+    docx: "document",
+    odt: "document",
+    rtf: "document",
+
+    xls: "spreadsheet",
+    xlsx: "spreadsheet",
+    csv: "spreadsheet",
+    ods: "spreadsheet",
+
+    ppt: "presentation",
+    pptx: "presentation",
+    odp: "presentation",
+
+    txt: "text",
+    md: "text",
+    log: "text",
+    xml: "text",
+    json: "text",
+
+    js: "code",
+    jsx: "code",
+    ts: "code",
+    tsx: "code",
+    css: "code",
+    html: "code",
+    java: "code",
+    py: "code",
+    sql: "code",
+    c: "code",
+    cpp: "code",
+
+    zip: "archive"
+};
+
+const TYPE_LABELS: Record<FileCategory, string> = {
+    pdf: "PDF document",
+    image: "Image",
+    video: "Video",
+    audio: "Audio",
+    document: "Document",
+    spreadsheet: "Spreadsheet",
+    presentation: "Presentation",
+    text: "Text file",
+    code: "Code file",
+    archive: "ZIP archive",
+    unknown: "This file type"
+};
+
+/** Extensions that have a working viewer. Everything else shows a message. */
+const SUPPORTED_EXTENSIONS = new Set(
+    Object.keys(CATEGORIES).filter(extension => {
+        const category = CATEGORIES[extension];
+
+        if (category === "document") {
+            return extension === "docx";
+        }
+
+        if (category === "presentation") {
+            return extension === "pptx";
+        }
+
+        return category !== "archive";
+    })
+);
+
+/** Viewers where zooming makes sense. */
+const ZOOMABLE_CATEGORIES = new Set<FileCategory>([
+    "pdf",
+    "image",
+    "document",
+    "spreadsheet",
+    "presentation",
+    "text",
+    "code"
+]);
+
+export class FileVista extends Component<FileVistaContainerProps, FileVistaState> {
     private viewerRef = createRef<HTMLDivElement>();
 
     constructor(props: FileVistaContainerProps) {
@@ -50,24 +154,35 @@ export class FileVista extends Component<
         document.addEventListener("fullscreenchange", this.handleFullscreenChange);
     }
 
+    componentDidUpdate(previousProps: FileVistaContainerProps): void {
+        // A different file starts again at 100 %.
+        if (previousProps.file?.value?.uri !== this.props.file?.value?.uri && this.state.zoom !== 100) {
+            this.setState({ zoom: 100 });
+        }
+    }
+
     componentWillUnmount(): void {
         document.removeEventListener("fullscreenchange", this.handleFullscreenChange);
     }
 
     private handleFullscreenChange = (): void => {
-        this.setState({ isFullscreen: Boolean(document.fullscreenElement) });
+        this.setState({ isFullscreen: document.fullscreenElement === this.viewerRef.current });
     };
 
     private handleZoomIn = (): void => {
         this.setState(current => ({
-            zoom: Math.min(200, current.zoom + 10)
+            zoom: ZOOM_LEVELS.find(level => level > current.zoom) ?? MAX_ZOOM
         }));
     };
 
     private handleZoomOut = (): void => {
         this.setState(current => ({
-            zoom: Math.max(50, current.zoom - 10)
+            zoom: [...ZOOM_LEVELS].reverse().find(level => level < current.zoom) ?? MIN_ZOOM
         }));
+    };
+
+    private handleZoomReset = (): void => {
+        this.setState({ zoom: 100 });
     };
 
     private handleRefresh = (): void => {
@@ -77,107 +192,6 @@ export class FileVista extends Component<
         }));
     };
 
-    private getFile(): FileValue | undefined {
-        return this.props.file?.value;
-    }
-
-    private getFileName(): string {
-        return this.getFile()?.name ?? "Unknown file";
-    }
-
-    private getFileExtension(): string {
-        const fileName = this.getFileName();
-        const lastDot = fileName.lastIndexOf(".");
-
-        if (lastDot === -1) {
-            return "";
-        }
-
-        return fileName.substring(lastDot + 1).toLowerCase();
-    }
-
-    private getFileCategory(): FileCategory {
-        const extension = this.getFileExtension();
-
-        const categories: Record<string, FileCategory> = {
-            pdf: "pdf",
-
-            png: "image",
-            jpg: "image",
-            jpeg: "image",
-            gif: "image",
-            bmp: "image",
-            webp: "image",
-            svg: "image",
-            ico: "image",
-
-            mp4: "video",
-            webm: "video",
-            ogv: "video",
-            mov: "video",
-
-            mp3: "audio",
-            wav: "audio",
-            ogg: "audio",
-            m4a: "audio",
-            aac: "audio",
-
-            doc: "document",
-            docx: "document",
-            odt: "document",
-            rtf: "document",
-
-            xls: "spreadsheet",
-            xlsx: "spreadsheet",
-            csv: "spreadsheet",
-            ods: "spreadsheet",
-
-            ppt: "presentation",
-            pptx: "presentation",
-            odp: "presentation",
-
-            txt: "text",
-            md: "text",
-            log: "text",
-            xml: "text",
-            json: "text",
-
-            js: "code",
-            jsx: "code",
-            ts: "code",
-            tsx: "code",
-            css: "code",
-            html: "code",
-            java: "code",
-            py: "code",
-            sql: "code",
-            c: "code",
-            cpp: "code",
-
-            zip: "archive"
-        };
-
-        return categories[extension] || "unknown";
-    }
-
-    private getFileTypeLabel(): string {
-        const labels: Record<FileCategory, string> = {
-            pdf: "PDF Document",
-            image: "Image",
-            video: "Video",
-            audio: "Audio",
-            document: "Document",
-            spreadsheet: "Spreadsheet",
-            presentation: "Presentation",
-            text: "Text File",
-            code: "Code File",
-            archive: "ZIP Archive",
-            unknown: "Unknown File Type"
-        };
-
-        return labels[this.getFileCategory()];
-    }
-
     private handleFullscreen = async (): Promise<void> => {
         const viewer = this.viewerRef.current;
 
@@ -186,189 +200,182 @@ export class FileVista extends Component<
         }
 
         try {
-            if (!document.fullscreenElement) {
-                await viewer.requestFullscreen();
-                this.setState({ isFullscreen: true });
-            } else {
+            if (document.fullscreenElement === viewer) {
                 await document.exitFullscreen();
-                this.setState({ isFullscreen: false });
+            } else {
+                await viewer.requestFullscreen();
             }
         } catch (error) {
             console.error("Fullscreen operation failed:", error);
         }
     };
 
+    private getFile(): FileValue | undefined {
+        return this.props.file?.value;
+    }
+
+    private getFileName(): string {
+        return this.getFile()?.name || "Unknown file";
+    }
+
+    private getFileExtension(): string {
+        const fileName = this.getFile()?.name ?? "";
+        const lastDot = fileName.lastIndexOf(".");
+
+        return lastDot === -1 ? "" : fileName.substring(lastDot + 1).toLowerCase();
+    }
+
+    private getFileCategory(): FileCategory {
+        return CATEGORIES[this.getFileExtension()] ?? "unknown";
+    }
+
+    private isZoomable(): boolean {
+        return (
+            Boolean(this.getFile()?.uri) &&
+            SUPPORTED_EXTENSIONS.has(this.getFileExtension()) &&
+            ZOOMABLE_CATEGORIES.has(this.getFileCategory())
+        );
+    }
+
+    private getContainerStyle(): CSSProperties {
+        const { heightUnit, height } = this.props;
+        const value = height && height > 0 ? height : 600;
+        let resolvedHeight: string;
+
+        switch (heightUnit) {
+            case "percentageOfParent":
+                resolvedHeight = `${value}%`;
+                break;
+            case "percentageOfView":
+                resolvedHeight = `${value}vh`;
+                break;
+            default:
+                resolvedHeight = `${value}px`;
+        }
+
+        return { height: resolvedHeight, ...this.props.style };
+    }
+
     private renderPreview(): ReactNode {
         const file = this.getFile();
         const fileUrl = file?.uri ?? "";
-        const fileName = file?.name ?? "Unknown file";
+        const fileName = this.getFileName();
         const extension = this.getFileExtension();
+        const category = this.getFileCategory();
+        const zoom = this.state.zoom / 100;
 
-        if (!file || !fileUrl) {
+        if (this.props.file?.status === ValueStatus.Loading && !fileUrl) {
             return (
-                <div className="ufv-preview-placeholder">
-                    <h3>No file selected</h3>
-                    <p>
-                        Configure a System.File or FileDocument object
-                        in the widget properties.
-                    </p>
+                <div className="ufv-viewer">
+                    <div className="ufv-viewer-body">
+                        <ViewerStatus message="Loading file..." />
+                    </div>
                 </div>
             );
         }
 
-        switch (this.getFileCategory()) {
+        if (!file || !fileUrl) {
+            return this.renderMessage(
+                "FILE",
+                "No file selected",
+                "Configure a System.FileDocument object in the widget properties."
+            );
+        }
+
+        if (!SUPPORTED_EXTENSIONS.has(extension)) {
+            return this.renderMessage(
+                extension.toUpperCase() || "FILE",
+                "Preview not available",
+                extension
+                    ? `${TYPE_LABELS[category]} files (.${extension}) cannot be previewed yet.`
+                    : "The file has no extension, so its type cannot be determined."
+            );
+        }
+
+        switch (category) {
             case "pdf":
-                return <PdfPreview url={fileUrl} />;
-
+                return <PdfPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "image":
-                return (
-                    <ImagePreview
-                        url={fileUrl}
-                        fileName={fileName}
-                    />
-                );
-
+                return <ImagePreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "video":
-                return (
-                    <MediaPreview
-                        url={fileUrl}
-                        fileName={fileName}
-                        mediaType="video"
-                    />
-                );
-
             case "audio":
-                return (
-                    <MediaPreview
-                        url={fileUrl}
-                        fileName={fileName}
-                        mediaType="audio"
-                    />
-                );
-
+                return <MediaPreview url={fileUrl} fileName={fileName} mediaType={category} />;
             case "document":
-                if (extension === "docx") {
-                    return (
-                        <DocxPreview
-                            url={fileUrl}
-                            fileName={fileName}
-                        />
-                    );
-                }
-
-                return (
-                    <div className="ufv-preview-placeholder">
-                        <h3>Format not supported yet</h3>
-                        <p>
-                            Preview for .{extension} files is not available yet.
-                        </p>
-                    </div>
-                );
-
+                return <DocxPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "spreadsheet":
-                if (
-                    extension === "xlsx" ||
-                    extension === "xls" ||
-                    extension === "csv" ||
-                    extension === "ods"
-                ) {
-                    return (
-                        <SpreadsheetPreview
-                            url={fileUrl}
-                            fileName={fileName}
-                        />
-                    );
-                }
-
-                return (
-                    <div className="ufv-preview-placeholder">
-                        <h3>Format not supported yet</h3>
-                        <p>
-                            Preview for .{extension} files is not available yet.
-                        </p>
-                    </div>
-                );
-
+                return <SpreadsheetPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "presentation":
-                if (extension === "pptx") {
-                    return (
-                        <PresentationPreview
-                            url={fileUrl}
-                            fileName={fileName}
-                        />
-                    );
-                }
-
-                return (
-                    <div className="ufv-preview-placeholder">
-                        <h3>Format not supported yet</h3>
-                        <p>
-                            Preview for .{extension} files is not available yet.
-                        </p>
-                    </div>
-                );
-
+                return <PresentationPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "text":
             case "code":
-                return (
-                    <TextCodePreview
-                        url={fileUrl}
-                        fileName={fileName}
-                    />
-                );
-
+                return <TextCodePreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             default:
-                return (
-                    <div className="ufv-preview-placeholder">
-                        <div className="ufv-file-icon">
-                            {extension.toUpperCase() || "FILE"}
-                        </div>
-
-                        <h3>Preview not implemented yet</h3>
-
-                        <p>
-                            {this.getFileTypeLabel()} preview will be
-                            implemented in a future update.
-                        </p>
-                    </div>
-                );
+                return null;
         }
     }
 
+    private renderMessage(badge: string, title: string, message: string): ReactNode {
+        return (
+            <div className="ufv-viewer">
+                <div className="ufv-viewer-body">
+                    <ViewerMessage badge={badge} title={title} message={message} />
+                </div>
+            </div>
+        );
+    }
+
     render(): ReactNode {
-        const file = this.getFile();
-        const hasFile = Boolean(file?.uri);
+        const hasFile = Boolean(this.getFile()?.uri);
+        const canZoom = this.isZoomable();
+        const { zoom, isFullscreen, refreshKey } = this.state;
         const headerText = this.props.headert?.value ?? "";
+        const zoomUnavailable = hasFile && !canZoom ? "Zoom is not available for this file type" : undefined;
 
         return (
-            <div className="ufv-container" ref={this.viewerRef}>
+            <div
+                className={classNames("ufv-container", this.props.class)}
+                style={this.getContainerStyle()}
+                ref={this.viewerRef}
+                tabIndex={this.props.tabIndex}
+            >
                 <div className="ufv-toolbar">
                     <div className="ufv-toolbar-group ufv-toolbar-left">
                         <button
                             type="button"
                             className="ufv-icon-button"
-                            onClick={this.handleZoomIn}
-                            disabled={!hasFile || this.state.zoom >= 200}
-                            aria-label="Zoom in"
-                            title="Zoom in"
+                            onClick={this.handleZoomOut}
+                            disabled={!canZoom || zoom <= MIN_ZOOM}
+                            aria-label="Zoom out"
+                            title={zoomUnavailable ?? "Zoom out"}
                         >
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5M10.8 7.5v6.6M7.5 10.8h6.6" />
+                                <path d="M16 16l5 5M7.5 10.8h6.6" />
                             </svg>
                         </button>
 
                         <button
                             type="button"
+                            className="ufv-zoom-value"
+                            onClick={this.handleZoomReset}
+                            disabled={!canZoom || zoom === 100}
+                            aria-label={`Zoom ${zoom}%. Reset to 100%`}
+                            title={zoomUnavailable ?? "Reset zoom"}
+                        >
+                            {canZoom ? `${zoom}%` : "–"}
+                        </button>
+
+                        <button
+                            type="button"
                             className="ufv-icon-button"
-                            onClick={this.handleZoomOut}
-                            disabled={!hasFile || this.state.zoom <= 50}
-                            aria-label="Zoom out"
-                            title="Zoom out"
+                            onClick={this.handleZoomIn}
+                            disabled={!canZoom || zoom >= MAX_ZOOM}
+                            aria-label="Zoom in"
+                            title={zoomUnavailable ?? "Zoom in"}
                         >
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5M7.5 10.8h6.6" />
+                                <path d="M16 16l5 5M10.8 7.5v6.6M7.5 10.8h6.6" />
                             </svg>
                         </button>
                     </div>
@@ -383,8 +390,8 @@ export class FileVista extends Component<
                             className="ufv-icon-button"
                             onClick={this.handleRefresh}
                             disabled={!hasFile}
-                            aria-label="Refresh preview"
-                            title="Refresh"
+                            aria-label="Reload preview"
+                            title="Reload"
                         >
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <path d="M20 7v5h-5M4 17v-5h5" />
@@ -396,11 +403,11 @@ export class FileVista extends Component<
                             type="button"
                             className="ufv-icon-button"
                             onClick={this.handleFullscreen}
-                            disabled={!hasFile}
-                            aria-label={this.state.isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-                            title={this.state.isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                            disabled={!hasFile && !isFullscreen}
+                            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
                         >
-                            {this.state.isFullscreen ? (
+                            {isFullscreen ? (
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
                                 </svg>
@@ -414,13 +421,8 @@ export class FileVista extends Component<
                 </div>
 
                 <div className="ufv-preview-area">
-                    <div
-                        className="ufv-preview-content"
-                        key={this.state.refreshKey}
-                        style={{
-                            "--ufv-document-zoom": this.state.zoom / 100
-                        } as CSSProperties}
-                    >
+                    {/* Keyed by file and reload counter: every viewer starts with fresh state. */}
+                    <div className="ufv-preview-content" key={`${refreshKey}|${this.getFile()?.uri ?? ""}`}>
                         {this.renderPreview()}
                     </div>
                 </div>

@@ -1,16 +1,24 @@
-
-import { useEffect, useState } from "react";
+import { ReactNode, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
+import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
+import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./SpreadsheetPreview.css";
 
 interface SpreadsheetPreviewProps {
     url: string;
     fileName: string;
+    /** 1 = 100 %. */
+    zoom: number;
+}
+
+interface SheetData {
+    rows: string[][];
+    truncated: boolean;
 }
 
 interface SpreadsheetData {
     sheetNames: string[];
-    sheets: Record<string, string[][]>;
+    sheets: Record<string, SheetData>;
 }
 
 const MAX_PREVIEW_ROWS = 500;
@@ -29,58 +37,56 @@ function getColumnLabel(columnIndex: number): string {
     return label;
 }
 
-export function SpreadsheetPreview({
-    url,
-    fileName
-}: SpreadsheetPreviewProps) {
-    const [spreadsheet, setSpreadsheet] =
-        useState<SpreadsheetData | null>(null);
+function readSheet(worksheet: XLSX.WorkSheet | undefined): SheetData {
+    if (!worksheet || !worksheet["!ref"]) {
+        return { rows: [], truncated: false };
+    }
 
+    const usedRange = XLSX.utils.decode_range(worksheet["!ref"]);
+    const lastRow = Math.min(usedRange.e.r, MAX_PREVIEW_ROWS - 1);
+    const lastColumn = Math.min(usedRange.e.c, MAX_PREVIEW_COLUMNS - 1);
+
+    // Always start at A1 so row numbers and column letters match Excel.
+    const previewRange = XLSX.utils.encode_range({
+        s: { r: 0, c: 0 },
+        e: { r: lastRow, c: lastColumn }
+    });
+
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+        header: 1,
+        raw: false,
+        defval: "",
+        blankrows: true,
+        range: previewRange
+    });
+
+    return {
+        rows: rows.map(row => row.map(cell => (cell === null || cell === undefined ? "" : String(cell)))),
+        truncated: usedRange.e.r >= MAX_PREVIEW_ROWS || usedRange.e.c >= MAX_PREVIEW_COLUMNS
+    };
+}
+
+export function SpreadsheetPreview({ url, fileName, zoom }: SpreadsheetPreviewProps): ReactNode {
+    const [spreadsheet, setSpreadsheet] = useState<SpreadsheetData | null>(null);
     const [activeSheet, setActiveSheet] = useState("");
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [truncated, setTruncated] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
         const controller = new AbortController();
 
-        const loadSpreadsheet = async () => {
+        const loadSpreadsheet = async (): Promise<void> => {
             setLoading(true);
             setError("");
             setSpreadsheet(null);
             setActiveSheet("");
-            setTruncated(false);
 
             try {
-                const fileUrl = new URL(url, window.location.href);
-
-                if (fileUrl.origin !== window.location.origin) {
-                    throw new Error(
-                        "The spreadsheet URL must belong to the current Mendix application."
-                    );
-                }
-
-                const response = await fetch(fileUrl.toString(), {
-                    method: "GET",
-                    credentials: "same-origin",
-                    signal: controller.signal
-                });
-
-                if (!response.ok) {
-                    throw new Error(
-                        `Spreadsheet request failed with HTTP ${response.status}.`
-                    );
-                }
-
-                const buffer = await response.arrayBuffer();
+                const buffer = await fetchFileBuffer(url, controller.signal);
 
                 if (cancelled) {
                     return;
-                }
-
-                if (buffer.byteLength === 0) {
-                    throw new Error("The spreadsheet file is empty.");
                 }
 
                 const workbook = XLSX.read(new Uint8Array(buffer), {
@@ -92,91 +98,29 @@ export function SpreadsheetPreview({
                     throw new Error("No worksheets were found in this file.");
                 }
 
-                const sheets: Record<string, string[][]> = {};
-                let hasTruncatedSheet = false;
+                const sheets: Record<string, SheetData> = {};
 
                 for (const sheetName of workbook.SheetNames) {
-                    const worksheet = workbook.Sheets[sheetName];
-
-                    if (!worksheet || !worksheet["!ref"]) {
-                        sheets[sheetName] = [];
-                        continue;
-                    }
-
-                    const usedRange = XLSX.utils.decode_range(
-                        worksheet["!ref"]
-                    );
-
-                    const lastRow = Math.min(
-                        usedRange.e.r,
-                        MAX_PREVIEW_ROWS - 1
-                    );
-
-                    const lastColumn = Math.min(
-                        usedRange.e.c,
-                        MAX_PREVIEW_COLUMNS - 1
-                    );
-
-                    if (
-                        usedRange.e.r >= MAX_PREVIEW_ROWS ||
-                        usedRange.e.c >= MAX_PREVIEW_COLUMNS
-                    ) {
-                        hasTruncatedSheet = true;
-                    }
-
-                    const previewRange = XLSX.utils.encode_range({
-                        s: { r: 0, c: 0 },
-                        e: {
-                            r: lastRow,
-                            c: lastColumn
-                        }
-                    });
-
-                    const rows = XLSX.utils.sheet_to_json(worksheet, {
-                        header: 1,
-                        raw: false,
-                        defval: "",
-                        blankrows: true,
-                        range: previewRange
-                    }) as unknown[][];
-
-                    sheets[sheetName] = rows.map(row =>
-                        row.map(cell =>
-                            cell === null || cell === undefined
-                                ? ""
-                                : String(cell)
-                        )
-                    );
+                    sheets[sheetName] = readSheet(workbook.Sheets[sheetName]);
                 }
 
                 if (cancelled) {
                     return;
                 }
 
-                setSpreadsheet({
-                    sheetNames: workbook.SheetNames,
-                    sheets
-                });
-
+                setSpreadsheet({ sheetNames: workbook.SheetNames, sheets });
                 setActiveSheet(workbook.SheetNames[0]);
-                setTruncated(hasTruncatedSheet);
                 setLoading(false);
             } catch (reason: unknown) {
                 if (!cancelled) {
                     console.error("Spreadsheet loading failed:", reason);
-
-                    const message =
-                        reason instanceof Error
-                            ? reason.message
-                            : "Unknown error";
-
-                    setError(`Unable to preview spreadsheet: ${message}`);
+                    setError(`Unable to preview the spreadsheet: ${getErrorMessage(reason)}`);
                     setLoading(false);
                 }
             }
         };
 
-        void loadSpreadsheet();
+        loadSpreadsheet().catch(() => undefined);
 
         return () => {
             cancelled = true;
@@ -184,112 +128,72 @@ export function SpreadsheetPreview({
         };
     }, [url]);
 
-    const rows = spreadsheet?.sheets[activeSheet] ?? [];
+    const sheet = spreadsheet?.sheets[activeSheet];
+    const rows = useMemo(() => sheet?.rows ?? [], [sheet]);
+    const columnCount = useMemo(() => rows.reduce((max, row) => Math.max(max, row.length), 0), [rows]);
 
-    const columnCount = Math.max(
-        0,
-        ...rows.map(row => row.length)
-    );
-
-    if (loading) {
+    if (loading || error || !spreadsheet) {
         return (
-            <div className="ufv-spreadsheet-viewer">
-                <div className="ufv-spreadsheet-status">
-                    <span className="ufv-spreadsheet-spinner" />
-                    Loading {fileName}...
+            <div className="ufv-viewer ufv-spreadsheet-viewer">
+                <div className="ufv-viewer-body">
+                    {loading && <ViewerStatus message={`Loading ${fileName}...`} />}
+                    {error && <ViewerError title="Spreadsheet preview error" message={error} />}
                 </div>
-            </div>
-        );
-    }
-
-    if (error) {
-        return (
-            <div className="ufv-spreadsheet-viewer">
-                <div className="ufv-spreadsheet-error">
-                    <h3>Spreadsheet Preview Error</h3>
-                    <p>{error}</p>
-                </div>
-            </div>
-        );
-    }
-
-    if (!spreadsheet) {
-        return (
-            <div className="ufv-spreadsheet-status">
-                No spreadsheet data is available.
             </div>
         );
     }
 
     return (
-        <div className="ufv-spreadsheet-viewer">
-            <div className="ufv-spreadsheet-tabs">
-                {spreadsheet.sheetNames.map(sheetName => (
-                    <button
-                        key={sheetName}
-                        type="button"
-                        className={
-                            activeSheet === sheetName
-                                ? "ufv-spreadsheet-tab active"
-                                : "ufv-spreadsheet-tab"
-                        }
-                        onClick={() => setActiveSheet(sheetName)}
-                    >
-                        {sheetName}
-                    </button>
-                ))}
-            </div>
-
-            {truncated && (
-                <div className="ufv-spreadsheet-notice">
-                    Preview is limited to the first {MAX_PREVIEW_ROWS} rows
-                    and {MAX_PREVIEW_COLUMNS} columns of each worksheet.
-                    Download the file to view all data.
+        <div className="ufv-viewer ufv-spreadsheet-viewer">
+            {spreadsheet.sheetNames.length > 1 && (
+                <div className="ufv-viewer-bar ufv-spreadsheet-tabs" role="tablist" aria-label="Worksheets">
+                    {spreadsheet.sheetNames.map(sheetName => (
+                        <button
+                            key={sheetName}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeSheet === sheetName}
+                            className={activeSheet === sheetName ? "ufv-spreadsheet-tab active" : "ufv-spreadsheet-tab"}
+                            onClick={() => setActiveSheet(sheetName)}
+                            title={sheetName}
+                        >
+                            {sheetName}
+                        </button>
+                    ))}
                 </div>
             )}
 
-            <div className="ufv-spreadsheet-grid-container">
+            {sheet?.truncated && (
+                <div className="ufv-spreadsheet-notice">
+                    Preview is limited to the first {MAX_PREVIEW_ROWS} rows and {MAX_PREVIEW_COLUMNS} columns of this
+                    worksheet.
+                </div>
+            )}
+
+            <div className="ufv-viewer-body ufv-spreadsheet-body" tabIndex={0} aria-label={`Worksheet ${activeSheet}`}>
                 {rows.length === 0 || columnCount === 0 ? (
-                    <div className="ufv-spreadsheet-empty">
-                        This worksheet is empty.
-                    </div>
+                    <div className="ufv-spreadsheet-empty">This worksheet is empty.</div>
                 ) : (
-                    <table className="ufv-spreadsheet-grid">
+                    <table className="ufv-spreadsheet-grid" style={{ zoom }}>
                         <thead>
                             <tr>
-                                <th className="ufv-spreadsheet-row-header">
-                                    #
-                                </th>
-
-                                {Array.from(
-                                    { length: columnCount },
-                                    (_, index) => (
-                                        <th key={index}>
-                                            {getColumnLabel(index)}
-                                        </th>
-                                    )
-                                )}
+                                <th className="ufv-spreadsheet-row-header" aria-label="Row" />
+                                {Array.from({ length: columnCount }, (_, index) => (
+                                    <th key={index}>{getColumnLabel(index)}</th>
+                                ))}
                             </tr>
                         </thead>
 
                         <tbody>
                             {rows.map((row, rowIndex) => (
                                 <tr key={rowIndex}>
-                                    <th className="ufv-spreadsheet-row-header">
-                                        {rowIndex + 1}
-                                    </th>
+                                    <th className="ufv-spreadsheet-row-header">{rowIndex + 1}</th>
 
-                                    {Array.from(
-                                        { length: columnCount },
-                                        (_, columnIndex) => (
-                                            <td
-                                                key={columnIndex}
-                                                title={row[columnIndex] ?? ""}
-                                            >
-                                                {row[columnIndex] ?? ""}
-                                            </td>
-                                        )
-                                    )}
+                                    {Array.from({ length: columnCount }, (_, columnIndex) => (
+                                        <td key={columnIndex} title={row[columnIndex] || undefined}>
+                                            {row[columnIndex] ?? ""}
+                                        </td>
+                                    ))}
                                 </tr>
                             ))}
                         </tbody>
@@ -297,10 +201,10 @@ export function SpreadsheetPreview({
                 )}
             </div>
 
-            <div className="ufv-spreadsheet-footer">
+            <div className="ufv-viewer-footer">
                 <span>{activeSheet}</span>
                 <span>
-                    {rows.length} preview rows · {columnCount} columns
+                    {rows.length} rows · {columnCount} columns
                 </span>
             </div>
         </div>

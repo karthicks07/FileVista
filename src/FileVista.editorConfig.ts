@@ -138,4 +138,3 @@ export function getProperties(
 // export function getCustomCaption(values: FileVistaPreviewProps, platform: Platform): string {
 //     return "FileVista";
 // }
-

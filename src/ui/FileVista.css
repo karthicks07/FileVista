@@ -1,33 +1,44 @@
+/*
+ * Layout contract
+ *   .ufv-container       fixed height (widget "Height" setting)
+ *     .ufv-toolbar       shared controls for every file type
+ *     .ufv-preview-area  takes the remaining height, never scrolls itself
+ *       .ufv-viewer      see components/ViewerShell.css; its body is the
+ *                        only element that scrolls, so zoomed content can
+ *                        never grow outside the widget frame.
+ */
+
 .ufv-container {
     display: flex;
     flex-direction: column;
     width: 100%;
-    min-height: 450px;
-    height: 100%;
+    height: 600px;
+    min-height: 320px;
     overflow: hidden;
-    background: #ffffff;
     border: 1px solid #dbeafe;
     border-radius: 22px;
-    font-family: Arial, Helvetica, sans-serif;
+    background: #f8fbff;
     color: #30343b;
+    font-family: Arial, Helvetica, sans-serif;
+    box-sizing: border-box;
 }
 
 .ufv-toolbar {
-    position: relative;
     display: grid;
+    flex-shrink: 0;
     grid-template-columns: 1fr minmax(0, 2fr) 1fr;
     align-items: center;
     gap: 12px;
-    min-height: 76px;
+    min-height: 72px;
     padding: 12px 20px;
     background: #f8fbff;
-    flex-shrink: 0;
+    box-sizing: border-box;
 }
 
 .ufv-toolbar-group {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
 }
 
 .ufv-toolbar-left {
@@ -52,9 +63,9 @@
 
 .ufv-icon-button {
     display: inline-flex;
+    flex: 0 0 44px;
     align-items: center;
     justify-content: center;
-    flex: 0 0 44px;
     width: 44px;
     height: 44px;
     padding: 0;
@@ -63,6 +74,7 @@
     background: #ffffff;
     color: #0878ff;
     cursor: pointer;
+    box-sizing: border-box;
     transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
@@ -76,13 +88,29 @@
     stroke-linejoin: round;
 }
 
-.ufv-icon-button:hover:not(:disabled) {
+.ufv-zoom-value {
+    min-width: 54px;
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    background: transparent;
+    color: #344054;
+    font: inherit;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.ufv-icon-button:hover:not(:disabled),
+.ufv-zoom-value:hover:not(:disabled) {
     border-color: #c9ddff;
     background: #f3f8ff;
     box-shadow: 0 2px 8px rgba(30, 100, 190, 0.08);
 }
 
-.ufv-icon-button:focus-visible {
+.ufv-icon-button:focus-visible,
+.ufv-zoom-value:focus-visible {
     outline: 2px solid #2684ff;
     outline-offset: 3px;
 }
@@ -92,132 +120,36 @@
     cursor: not-allowed;
 }
 
+.ufv-zoom-value:disabled {
+    cursor: default;
+}
+
 .ufv-preview-area {
-    display: block;
-    flex: 1;
-    min-height: 380px;
-    overflow: auto;
-    padding: 12px 20px 20px;
-    background: #f8fafc;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0 16px 16px;
+    box-sizing: border-box;
 }
 
 .ufv-preview-content {
-    width: 100%;
-    min-height: 100%;
-    --ufv-document-zoom: 1;
-}
-
-/* Apply the header zoom only to the actual file content, never to
-   preview toolbars, navigation buttons, tabs, or status messages. */
-.ufv-preview-content .ufv-pdf-page canvas,
-.ufv-preview-content .ufv-docx-content,
-.ufv-preview-content .ufv-image-content,
-.ufv-preview-content .ufv-spreadsheet-grid,
-.ufv-preview-content .ufv-presentation-canvas,
-.ufv-preview-content .ufv-text-code-table,
-.ufv-preview-content .ufv-video-element,
-.ufv-preview-content .ufv-audio-player {
-    zoom: var(--ufv-document-zoom);
-}
-
-.ufv-preview-placeholder,
-.ufv-empty-state {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
-    align-items: center;
-    max-width: 440px;
-    margin: 40px auto;
-    text-align: center;
+    min-width: 0;
+    min-height: 0;
 }
 
-.ufv-preview-placeholder h3,
-.ufv-empty-state h3 {
-    margin: 20px 0 8px;
-    color: #1f2937;
-    font-size: 18px;
-    font-weight: 600;
-}
-
-.ufv-preview-placeholder p,
-.ufv-empty-state p {
-    margin: 0;
-    color: #6b7280;
-    font-size: 13px;
-    line-height: 1.6;
-}
-
-.ufv-file-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 76px;
-    height: 76px;
-    border-radius: 8px;
-    background: #eff6ff;
-    color: #2563eb;
-    font-size: 16px;
-    font-weight: 700;
-}
-
-.ufv-pdf {
-    background: #fef2f2;
-    color: #dc2626;
-}
-
-.ufv-image {
-    background: #ecfdf5;
-    color: #059669;
-}
-
-.ufv-video,
-.ufv-audio {
-    background: #f5f3ff;
-    color: #7c3aed;
-}
-
-.ufv-document {
-    background: #eff6ff;
-    color: #2563eb;
-}
-
-.ufv-spreadsheet {
-    background: #ecfdf5;
-    color: #15803d;
-}
-
-.ufv-presentation {
-    background: #fff7ed;
-    color: #ea580c;
-}
-
-.ufv-text,
-.ufv-code,
-.ufv-unknown {
-    background: #f3f4f6;
-    color: #6b7280;
-}
-
-.ufv-empty-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 76px;
-    height: 76px;
-    border: 1px dashed #9ca3af;
-    border-radius: 12px;
-    color: #6b7280;
-    font-size: 13px;
-    font-weight: 700;
-}
-
+/* Fullscreen: fill the screen, ignore the configured height. */
 .ufv-container:fullscreen {
     width: 100%;
-    height: 100%;
-    min-height: 100%;
+    height: 100% !important;
+    max-height: none;
     border: 0;
     border-radius: 0;
-    background: #f8fafc;
 }
 
 .ufv-container:fullscreen .ufv-toolbar {
@@ -226,30 +158,39 @@
 }
 
 .ufv-container:fullscreen .ufv-preview-area {
-    overflow: auto;
+    padding: 0 28px 20px;
 }
 
 @media (max-width: 600px) {
+    .ufv-container {
+        border-radius: 14px;
+    }
+
     .ufv-toolbar {
-        grid-template-columns: auto minmax(70px, 1fr) auto;
+        grid-template-columns: auto minmax(60px, 1fr) auto;
         gap: 6px;
-        min-height: 66px;
+        min-height: 60px;
         padding: 10px;
     }
 
     .ufv-toolbar-group {
-        gap: 6px;
+        gap: 4px;
     }
 
     .ufv-icon-button {
-        flex-basis: 38px;
-        width: 38px;
-        height: 38px;
+        flex-basis: 36px;
+        width: 36px;
+        height: 36px;
     }
 
     .ufv-icon-button svg {
-        width: 19px;
-        height: 19px;
+        width: 18px;
+        height: 18px;
+    }
+
+    .ufv-zoom-value {
+        min-width: 44px;
+        padding: 0 4px;
     }
 
     .ufv-header-title {
@@ -257,6 +198,6 @@
     }
 
     .ufv-preview-area {
-        padding: 10px;
+        padding: 0 8px 8px;
     }
 }

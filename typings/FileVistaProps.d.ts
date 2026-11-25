@@ -6,6 +6,8 @@
 import { DynamicValue, FileValue } from "mendix";
 import { CSSProperties } from "react";
 
+export type HeightUnitEnum = "pixels" | "percentageOfParent" | "percentageOfView";
+
 export interface FileVistaContainerProps {
     name: string;
     class: string;
@@ -13,6 +15,8 @@ export interface FileVistaContainerProps {
     tabIndex?: number;
     file: DynamicValue<FileValue>;
     headert?: DynamicValue<string>;
+    heightUnit: HeightUnitEnum;
+    height: number;
 }
 
 export interface FileVistaPreviewProps {
@@ -28,4 +32,6 @@ export interface FileVistaPreviewProps {
     translate: (text: string) => string;
     file: string;
     headert: string;
+    heightUnit: HeightUnitEnum;
+    height: number | null;
 }

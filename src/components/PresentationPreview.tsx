@@ -1,74 +1,71 @@
-
-import { useEffect, useRef, useState } from "react";
+import { KeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { PPTXViewer } from "pptxviewjs";
+import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
+import { useElementSize } from "../utils/useElementSize";
+import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./PresentationPreview.css";
 
 interface PresentationPreviewProps {
     url: string;
     fileName: string;
+    /** 1 = 100 %. */
+    zoom: number;
 }
 
-export function PresentationPreview({
-    url,
-    fileName
-}: PresentationPreviewProps) {
+/** Slides are drawn on a 16:9 canvas; other ratios are letterboxed. */
+const SLIDE_ASPECT_RATIO = 16 / 9;
+const MAX_FIT_WIDTH = 1280;
+
+type ViewerTask = (viewer: PPTXViewer, canvas: HTMLCanvasElement) => Promise<unknown>;
+
+export function PresentationPreview({ url, fileName, zoom }: PresentationPreviewProps): ReactNode {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewerRef = useRef<PPTXViewer | null>(null);
+    const queueRef = useRef<Promise<void>>(Promise.resolve());
+    const [bodyRef, bodySize] = useElementSize<HTMLDivElement>();
 
+    const [ready, setReady] = useState(false);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [slideCount, setSlideCount] = useState(0);
     const [currentSlide, setCurrentSlide] = useState(0);
-    const [zoom, setZoom] = useState(100);
+
+    // PPTXViewer draws on one canvas; run every draw call one after another.
+    const enqueue = useCallback((task: ViewerTask): void => {
+        queueRef.current = queueRef.current
+            .then(async () => {
+                const viewer = viewerRef.current;
+                const canvas = canvasRef.current;
+
+                if (viewer && canvas) {
+                    await task(viewer, canvas);
+                }
+            })
+            .catch((reason: unknown) => {
+                console.error("PPTX rendering failed:", reason);
+            });
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
         const controller = new AbortController();
 
-        const loadPresentation = async () => {
+        const loadPresentation = async (): Promise<void> => {
+            setReady(false);
             setLoading(true);
             setError("");
             setSlideCount(0);
             setCurrentSlide(0);
-            setZoom(100);
 
             try {
-                const fileUrl = new URL(url, window.location.href);
-
-                if (fileUrl.origin !== window.location.origin) {
-                    throw new Error(
-                        "The presentation URL must belong to the current Mendix application."
-                    );
-                }
-
-                const response = await fetch(fileUrl.toString(), {
-                    method: "GET",
-                    credentials: "same-origin",
-                    signal: controller.signal
-                });
-
-                if (!response.ok) {
-                    throw new Error(
-                        `Presentation request failed with HTTP ${response.status}.`
-                    );
-                }
-
-                const buffer = await response.arrayBuffer();
+                const buffer = await fetchFileBuffer(url, controller.signal);
 
                 if (cancelled) {
                     return;
                 }
 
-                if (buffer.byteLength === 0) {
-                    throw new Error("The presentation file is empty.");
-                }
-
-                const bytes = new Uint8Array(buffer);
-
-                if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
-                    throw new Error(
-                        "The file does not have a valid PPTX archive signature."
-                    );
+                if (!hasZipSignature(buffer)) {
+                    throw new Error("The file does not have a valid PPTX archive signature.");
                 }
 
                 const canvas = canvasRef.current;
@@ -77,19 +74,11 @@ export function PresentationPreview({
                     throw new Error("Presentation canvas is unavailable.");
                 }
 
-                // Keep the internal drawing resolution fixed.
-                // Do not set canvas.style.width or canvas.style.height
-                // using percentage values. PPTXViewer reads these values.
-                canvas.width = 1280;
-                canvas.height = 720;
-
                 const viewer = new PPTXViewer({
                     canvas,
                     slideSizeMode: "fit",
                     backgroundColor: "#ffffff"
                 });
-
-                viewerRef.current = viewer;
 
                 await viewer.loadFile(buffer);
 
@@ -101,181 +90,144 @@ export function PresentationPreview({
                 const totalSlides = viewer.getSlideCount();
 
                 if (totalSlides < 1) {
-                    throw new Error(
-                        "No slides were found in this presentation."
-                    );
-                }
-
-                await viewer.render(canvas, {
-                    scale: 1,
-                    quality: "high"
-                });
-
-                if (cancelled) {
                     viewer.destroy();
-                    return;
+                    throw new Error("No slides were found in this presentation.");
                 }
 
+                viewerRef.current = viewer;
                 setSlideCount(totalSlides);
                 setCurrentSlide(viewer.getCurrentSlideIndex());
+                setReady(true);
                 setLoading(false);
             } catch (reason: unknown) {
                 if (!cancelled) {
                     console.error("PPTX preview failed:", reason);
-
-                    const message =
-                        reason instanceof Error
-                            ? reason.message
-                            : "Unknown error";
-
-                    setError(`Unable to preview presentation: ${message}`);
+                    setError(`Unable to preview the presentation: ${getErrorMessage(reason)}`);
                     setLoading(false);
                 }
             }
         };
 
-        void loadPresentation();
+        loadPresentation().catch(() => undefined);
 
         return () => {
             cancelled = true;
             controller.abort();
-
             viewerRef.current?.destroy();
             viewerRef.current = null;
         };
     }, [url]);
 
-    const goToPreviousSlide = async () => {
-        const viewer = viewerRef.current;
-        const canvas = canvasRef.current;
+    // 100 % = slide fitted inside the viewer; zoom enlarges it from there.
+    const fitWidth = Math.max(0, Math.min(MAX_FIT_WIDTH, bodySize.width, bodySize.height * SLIDE_ASPECT_RATIO));
+    const displayWidth = Math.round(fitWidth * zoom);
+    const displayHeight = Math.round(displayWidth / SLIDE_ASPECT_RATIO);
 
-        if (!viewer || !canvas || currentSlide <= 0) {
+    // Re-render at the displayed size (sharp at any zoom level). PPTXViewer
+    // reads the canvas' CSS pixel size to pick its drawing resolution.
+    useEffect(() => {
+        if (!ready || displayWidth <= 0) {
             return;
         }
 
-        try {
-            await viewer.previousSlide(canvas);
-            setCurrentSlide(viewer.getCurrentSlideIndex());
-        } catch (reason) {
-            console.error("Previous slide navigation failed:", reason);
-        }
-    };
+        const timeoutId = setTimeout(() => {
+            enqueue(async (viewer, canvas) => {
+                canvas.style.width = `${displayWidth}px`;
+                canvas.style.height = `${displayHeight}px`;
+                await viewer.render(canvas, { scale: 1, quality: "high" });
+            });
+        }, 60);
 
-    const goToNextSlide = async () => {
-        const viewer = viewerRef.current;
-        const canvas = canvasRef.current;
+        return () => clearTimeout(timeoutId);
+    }, [ready, displayWidth, displayHeight, enqueue]);
 
-        if (!viewer || !canvas || currentSlide >= slideCount - 1) {
+    const goToSlide = (index: number): void => {
+        if (!ready || index < 0 || index >= slideCount) {
             return;
         }
 
-        try {
-            await viewer.nextSlide(canvas);
+        enqueue(async (viewer, canvas) => {
+            await viewer.goToSlide(index, canvas);
             setCurrentSlide(viewer.getCurrentSlideIndex());
-        } catch (reason) {
-            console.error("Next slide navigation failed:", reason);
+        });
+    };
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+        if (event.target !== event.currentTarget) {
+            return;
         }
-    };
 
-    const zoomIn = () => {
-        setZoom(current => Math.min(200, current + 10));
-    };
-
-    const zoomOut = () => {
-        setZoom(current => Math.max(50, current - 10));
-    };
-
-    const resetZoom = () => {
-        setZoom(100);
+        if (event.key === "ArrowRight" || event.key === "PageDown") {
+            event.preventDefault();
+            goToSlide(currentSlide + 1);
+        } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+            event.preventDefault();
+            goToSlide(currentSlide - 1);
+        }
     };
 
     return (
-        <div className="ufv-presentation-viewer">
-            {loading && (
-                <div className="ufv-presentation-status">
-                    <span className="ufv-presentation-spinner" />
-                    Loading {fileName}...
-                </div>
-            )}
-
-            {error && (
-                <div className="ufv-presentation-error">
-                    <h3>Presentation Preview Error</h3>
-                    <p>{error}</p>
-                </div>
-            )}
-
-            <div
-                className="ufv-presentation-stage"
-                style={{
-                    display: loading || error ? "none" : "flex"
-                }}
-            >
-                <div className="ufv-presentation-canvas-wrapper">
-                    <canvas
-                        ref={canvasRef}
-                        width={1280}
-                        height={720}
-                        className="ufv-presentation-canvas"
-                        style={{
-                            transform: `scale(${zoom / 100})`
-                        }}
-                    />
-                </div>
-            </div>
-
-            {!loading && !error && slideCount > 0 && (
-                <div className="ufv-presentation-controls">
-                    <div className="ufv-presentation-navigation">
+        <div className="ufv-viewer ufv-presentation-viewer">
+            {ready && (
+                <div className="ufv-viewer-bar">
+                    <div className="ufv-viewer-bar-group ufv-viewer-bar-group--center">
                         <button
                             type="button"
-                            onClick={goToPreviousSlide}
+                            className="ufv-viewer-button"
+                            onClick={() => goToSlide(currentSlide - 1)}
                             disabled={currentSlide <= 0}
+                            aria-label="Previous slide"
+                            title="Previous slide"
                         >
-                            Previous
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M15 18l-6-6 6-6" />
+                            </svg>
                         </button>
 
-                        <span className="ufv-presentation-slide-count">
+                        <span className="ufv-viewer-label ufv-presentation-count">
                             Slide {currentSlide + 1} of {slideCount}
                         </span>
 
                         <button
                             type="button"
-                            onClick={goToNextSlide}
+                            className="ufv-viewer-button"
+                            onClick={() => goToSlide(currentSlide + 1)}
                             disabled={currentSlide >= slideCount - 1}
+                            aria-label="Next slide"
+                            title="Next slide"
                         >
-                            Next
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M9 18l6-6-6-6" />
+                            </svg>
                         </button>
                     </div>
+                </div>
+            )}
 
-                    <div className="ufv-presentation-zoom">
-                        <button
-                            type="button"
-                            onClick={zoomOut}
-                            disabled={zoom <= 50}
-                            aria-label="Zoom out"
-                        >
-                            −
-                        </button>
+            <div
+                className="ufv-viewer-body ufv-viewer-body--stage ufv-viewer-body--center"
+                ref={bodyRef}
+                tabIndex={ready ? 0 : -1}
+                onKeyDown={handleKeyDown}
+                aria-label={ready ? `${fileName}, slide ${currentSlide + 1} of ${slideCount}` : undefined}
+            >
+                {loading && <ViewerStatus message={`Loading ${fileName}...`} />}
 
-                        <button
-                            type="button"
-                            className="ufv-presentation-zoom-value"
-                            onClick={resetZoom}
-                            title="Reset zoom"
-                        >
-                            {zoom}%
-                        </button>
+                {error ? (
+                    <ViewerError title="Presentation preview error" message={error} />
+                ) : (
+                    <canvas
+                        ref={canvasRef}
+                        className="ufv-viewer-center-item ufv-viewer-page ufv-presentation-canvas"
+                        style={{ visibility: ready ? "visible" : "hidden" }}
+                    />
+                )}
+            </div>
 
-                        <button
-                            type="button"
-                            onClick={zoomIn}
-                            disabled={zoom >= 200}
-                            aria-label="Zoom in"
-                        >
-                            +
-                        </button>
-                    </div>
+            {ready && (
+                <div className="ufv-viewer-footer">
+                    <span>{slideCount === 1 ? "1 slide" : `${slideCount} slides`}</span>
+                    <span>{Math.round(zoom * 100)}% of fitted size</span>
                 </div>
             )}
         </div>

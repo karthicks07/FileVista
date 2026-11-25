@@ -1,204 +1,135 @@
-
-import { useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
+import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
+import { useElementSize } from "../utils/useElementSize";
+import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./DocxPreview.css";
 
 interface DocxPreviewProps {
     url: string;
     fileName: string;
+    /** 1 = 100 %. */
+    zoom: number;
 }
 
-export function DocxPreview({ url, fileName }: DocxPreviewProps) {
+const DOCX_CLASS_NAME = "ufv-docx-document";
+
+export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNode {
     const documentRef = useRef<HTMLDivElement>(null);
     const stylesRef = useRef<HTMLDivElement>(null);
+    const [bodyRef, bodySize] = useElementSize<HTMLDivElement>();
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [naturalWidth, setNaturalWidth] = useState(0);
+    const [pageCount, setPageCount] = useState(0);
 
     useEffect(() => {
         let cancelled = false;
-        let resizeObserver: ResizeObserver | null = null;
         const controller = new AbortController();
 
-        const loadDocument = async () => {
+        const loadDocument = async (): Promise<void> => {
             setLoading(true);
             setError("");
+            setNaturalWidth(0);
+            setPageCount(0);
 
             documentRef.current?.replaceChildren();
             stylesRef.current?.replaceChildren();
 
             try {
-                const fileUrl = new URL(url, window.location.href);
-
-                if (fileUrl.origin !== window.location.origin) {
-                    throw new Error(
-                        "The document URL must belong to the current Mendix application."
-                    );
-                }
-
-                const response = await fetch(fileUrl.toString(), {
-                    method: "GET",
-                    credentials: "same-origin",
-                    signal: controller.signal
-                });
-
-                if (!response.ok) {
-                    throw new Error(
-                        `Document request failed with HTTP ${response.status}.`
-                    );
-                }
-
-                const buffer = await response.arrayBuffer();
+                const buffer = await fetchFileBuffer(url, controller.signal);
 
                 if (cancelled) {
                     return;
                 }
 
-                if (buffer.byteLength === 0) {
-                    throw new Error("The DOCX file is empty.");
-                }
-
-                const bytes = new Uint8Array(buffer);
-
-                if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
-                    throw new Error(
-                        "The file does not have a valid DOCX archive signature."
-                    );
-                }
-
-                if (!documentRef.current || !stylesRef.current) {
-                    throw new Error(
-                        "Document preview container is unavailable."
-                    );
-                }
-
-                await renderAsync(
-                    buffer,
-                    documentRef.current,
-                    stylesRef.current,
-                    {
-                        className: "ufv-docx-document",
-                        inWrapper: true,
-                        ignoreWidth: false,
-                        ignoreHeight: false,
-                        ignoreFonts: false,
-                        breakPages: true,
-                        renderHeaders: true,
-                        renderFooters: true,
-                        renderFootnotes: true,
-                        renderEndnotes: true,
-                        renderComments: false,
-                        useBase64URL: true,
-                        experimental: false
-                    }
-                );
-
-                if (cancelled || !documentRef.current) {
-                    return;
+                if (!hasZipSignature(buffer)) {
+                    throw new Error("The file does not have a valid DOCX archive signature.");
                 }
 
                 const container = documentRef.current;
 
-                const fitPagesToWidth = () => {
-                    const availableWidth = container.clientWidth - 32;
+                if (!container || !stylesRef.current) {
+                    throw new Error("Document preview container is unavailable.");
+                }
 
-                    if (availableWidth <= 0) {
-                        return;
-                    }
-
-                    const pages = container.querySelectorAll<HTMLElement>(
-                        ".docx-wrapper > section.docx"
-                    );
-
-                    pages.forEach(page => {
-                        if (!page.dataset.ufvNaturalWidth) {
-                            const naturalWidth = page.getBoundingClientRect().width;
-                            page.dataset.ufvNaturalWidth = String(naturalWidth);
-                        }
-
-                        const naturalWidth = Number(
-                            page.dataset.ufvNaturalWidth
-                        );
-
-                        if (!naturalWidth) {
-                            return;
-                        }
-
-                        const scale = Math.min(
-                            1,
-                            availableWidth / naturalWidth
-                        );
-
-                        page.style.zoom = String(scale);
-                    });
-                };
-
-                // Fit pages immediately after rendering.
-                fitPagesToWidth();
-
-                // Refit when the popup or preview width changes.
-                resizeObserver = new ResizeObserver(() => {
-                    fitPagesToWidth();
+                await renderAsync(buffer, container, stylesRef.current, {
+                    className: DOCX_CLASS_NAME,
+                    inWrapper: true,
+                    ignoreWidth: false,
+                    ignoreHeight: false,
+                    ignoreFonts: false,
+                    breakPages: true,
+                    renderHeaders: true,
+                    renderFooters: true,
+                    renderFootnotes: true,
+                    renderEndnotes: true,
+                    renderComments: false,
+                    useBase64URL: true,
+                    experimental: false
                 });
 
-                resizeObserver.observe(container);
-
-                if (!cancelled) {
-                    setLoading(false);
+                if (cancelled) {
+                    return;
                 }
+
+                // Measure the unscaled document width once. The zoom applied
+                // afterwards is "fit to width" x "toolbar zoom".
+                const previousZoom = container.style.zoom;
+                container.style.zoom = "1";
+                const width = container.offsetWidth;
+                container.style.zoom = previousZoom;
+
+                setNaturalWidth(width);
+                setPageCount(container.querySelectorAll(`section.${DOCX_CLASS_NAME}`).length);
+                setLoading(false);
             } catch (reason: unknown) {
                 if (!cancelled) {
                     console.error("DOCX preview failed:", reason);
-
-                    const message =
-                        reason instanceof Error
-                            ? reason.message
-                            : "Unknown error";
-
-                    setError(`Unable to preview DOCX: ${message}`);
+                    setError(`Unable to preview the document: ${getErrorMessage(reason)}`);
                     setLoading(false);
                 }
             }
         };
 
-        void loadDocument();
+        loadDocument().catch(() => undefined);
 
         return () => {
             cancelled = true;
             controller.abort();
-            resizeObserver?.disconnect();
-
-            documentRef.current?.replaceChildren();
-            stylesRef.current?.replaceChildren();
         };
     }, [url]);
 
+    // At 100 % pages are shown at their real size, or shrunk to fit the frame.
+    const fitScale = naturalWidth > 0 && bodySize.width > 0 ? Math.min(1, bodySize.width / naturalWidth) : 1;
+    const scale = fitScale * zoom;
+
     return (
-        <div className="ufv-docx-viewer">
-            {loading && (
-                <div className="ufv-docx-loading">
-                    <span className="ufv-docx-spinner" />
-                    <span>Loading {fileName}...</span>
+        <div className="ufv-viewer ufv-docx-viewer">
+            <div className="ufv-viewer-body ufv-viewer-body--stage" ref={bodyRef}>
+                {loading && <ViewerStatus message={`Loading ${fileName}...`} />}
+
+                {error && <ViewerError title="Document preview error" message={error} />}
+
+                <div className="ufv-docx-styles" ref={stylesRef} />
+
+                <div
+                    className="ufv-docx-content"
+                    ref={documentRef}
+                    style={{
+                        display: error ? "none" : undefined,
+                        zoom: scale
+                    }}
+                />
+            </div>
+
+            {!loading && !error && (
+                <div className="ufv-viewer-footer">
+                    <span>{pageCount === 1 ? "1 page" : `${pageCount} pages`}</span>
+                    <span>{Math.round(scale * 100)}% of actual size</span>
                 </div>
             )}
-
-            {error && (
-                <div className="ufv-docx-error">
-                    <h3>Document Preview Error</h3>
-                    <p>{error}</p>
-                </div>
-            )}
-
-            <div
-                className="ufv-docx-styles"
-                ref={stylesRef}
-            />
-
-            <div
-                className="ufv-docx-content"
-                ref={documentRef}
-                style={{ display: error ? "none" : "block" }}
-            />
         </div>
     );
 }

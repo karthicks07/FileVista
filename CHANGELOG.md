@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to the FileVista widget are documented in this file.
+
+## [1.2.0] - 2026-11-25
+
+### Added
+
+- **Height setting** (new *Dimensions* tab): choose *Pixels*, *Percentage of parent* or *Percentage of viewport*. Default is 600 px. Content larger than the viewer now scrolls inside it.
+- **Zoom indicator** in the toolbar showing the current zoom level. Click it to reset to 100%.
+- **PDF page box**: type a page number to jump to it.
+- **Keyboard navigation** for PDF and presentations: Arrow Left/Right and Page Up/Down.
+- **Footer** on every viewer showing page, slide, line or row counts and the current zoom.
+- The widget now applies the *Class* and *Style* set in Studio Pro.
+- Design-mode preview in Studio Pro now shows the styled widget.
+
+### Changed
+
+- **One consistent layout for every file type**: the same frame, control bar, scroll area, footer, loading spinner and error/"not supported" messages.
+- **One zoom control for all viewers.** The toolbar zoom now uses fixed steps from 50% to 300%. 100% means actual size, shrunk to fit the frame when needed.
+  - PDF and presentations are re-drawn at the new size, so they stay sharp when zoomed.
+  - Zoom is disabled for audio, video and unsupported files.
+- **Image viewer**: its own zoom, Fit and 100% buttons were removed in favour of the toolbar zoom. Rotate left/right remain.
+- **Spreadsheet viewer**: sheet tabs are shown only for workbooks with more than one sheet. The "rows limited" notice now appears only on sheets that were actually cut off.
+- **Presentation viewer**: its separate zoom controls were removed in favour of the toolbar zoom.
+- All viewers download files the same way, with the same security check, a 60-second timeout and clearer error messages.
+
+### Fixed
+
+- **DOCX documents zoomed out of the widget frame.** The document now scrolls inside the viewer at any zoom level.
+- **DOCX pages were never fitted to the viewer width or styled**: the CSS targeted the wrong class names.
+- **Zoom was applied twice** on images and presentations: the viewer's own zoom multiplied with the toolbar zoom.
+- **PDF zoom had no visible effect** above 100%, and quick page changes could fail with a "canvas already in use" error.
+- **Viewers kept old state when the file changed**: for example, an image error stayed after switching files. Zoom now also resets to 100% for a new file.
+- **Video and audio errors were never reported**, and changing the file did not reload the player.
+- **Duplicate element IDs** when several FileVista widgets were on the same page.
+- **Code highlighting** lost its colours after the first line of multi-line comments and strings.
+- **"No file selected"** flashed briefly while the file was still loading.
+
+### Upgrade notes
+
+- Previously the widget used `height: 100%`. After upgrading it is **600 px high by default**. To keep the old behaviour, set *Height unit* to *Percentage of parent* and *Height* to 100. This only works when the parent container has a fixed height.
+- Run *App → Synchronize App Directory* in Studio Pro after replacing the `.mpk`.
+
+## [1.1.0]
+
+- Viewer toolbar controls (zoom, reload, fullscreen) and configurable header text.
