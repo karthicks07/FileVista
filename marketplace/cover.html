@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>FileVista cover</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    }
+
+    .canvas {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background:
+            radial-gradient(900px 700px at 78% 42%, rgba(64, 156, 255, 0.55), transparent 70%),
+            radial-gradient(700px 500px at 8% 100%, rgba(120, 80, 255, 0.35), transparent 70%),
+            radial-gradient(600px 400px at 100% 0%, rgba(0, 210, 255, 0.25), transparent 70%),
+            linear-gradient(135deg, #050f2a 0%, #0a2a6b 45%, #0b4fc4 100%);
+    }
+
+    /* ---------- Perspective floor ---------- */
+    .floor {
+        position: absolute;
+        left: -200px;
+        right: -200px;
+        bottom: -420px;
+        height: 900px;
+        transform: perspective(900px) rotateX(72deg);
+        transform-origin: 50% 0;
+        background-image:
+            linear-gradient(rgba(140, 190, 255, 0.22) 2px, transparent 2px),
+            linear-gradient(90deg, rgba(140, 190, 255, 0.22) 2px, transparent 2px);
+        background-size: 90px 90px;
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 70%, transparent 100%);
+        mask-image: linear-gradient(to bottom, transparent 0%, #000 35%, #000 70%, transparent 100%);
+    }
+
+    /* ---------- Decorative 3D orbs ---------- */
+    .orb {
+        position: absolute;
+        border-radius: 50%;
+        background: radial-gradient(circle at 32% 28%, #ffffff 0%, #9fd0ff 18%, #2f86ff 52%, #0b3a99 85%, #06215c 100%);
+        box-shadow: 0 30px 60px rgba(2, 10, 40, 0.55), inset -10px -14px 30px rgba(0, 20, 80, 0.45);
+    }
+
+    .orb.violet {
+        background: radial-gradient(circle at 32% 28%, #ffffff 0%, #d7c8ff 18%, #8b5cf6 52%, #4c1d95 88%, #2e1065 100%);
+    }
+
+    .orb.cyan {
+        background: radial-gradient(circle at 32% 28%, #ffffff 0%, #c4f6ff 18%, #22c3ee 55%, #0e7490 90%);
+    }
+
+    .ring {
+        position: absolute;
+        border-radius: 50%;
+        border: 18px solid transparent;
+        background:
+            linear-gradient(#000, #000) padding-box,
+            linear-gradient(140deg, #ffffff, #7cc0ff 30%, #1d5fd6 70%, #0a2a6b) border-box;
+        -webkit-mask: linear-gradient(#000 0 0) padding-box exclude, linear-gradient(#000 0 0);
+        mask: linear-gradient(#000 0 0) padding-box exclude, linear-gradient(#000 0 0);
+        opacity: 0.85;
+        filter: drop-shadow(0 20px 30px rgba(2, 10, 40, 0.5));
+    }
+
+    /* ---------- Left copy ---------- */
+    .copy {
+        position: absolute;
+        left: 120px;
+        top: 200px;
+        width: 720px;
+        color: #ffffff;
+        z-index: 5;
+    }
+
+    .brand {
+        display: flex;
+        align-items: center;
+        gap: 26px;
+    }
+
+    .brand-mark {
+        position: relative;
+        width: 104px;
+        height: 104px;
+        border-radius: 28px;
+        background: linear-gradient(145deg, #ffffff 0%, #dbe9ff 100%);
+        box-shadow:
+            0 2px 0 #b9d1fb,
+            0 4px 0 #9cbcf5,
+            0 6px 0 #7fa6ee,
+            0 8px 0 #6a95e6,
+            0 26px 40px rgba(0, 8, 40, 0.55),
+            inset 0 2px 0 rgba(255, 255, 255, 0.9);
+        transform: perspective(500px) rotateX(14deg) rotateY(-14deg);
+    }
+
+    .brand-mark svg {
+        position: absolute;
+        inset: 14px;
+    }
+
+    .brand-name {
+        font-size: 84px;
+        font-weight: 800;
+        letter-spacing: -2px;
+        background: linear-gradient(180deg, #ffffff 0%, #cfe3ff 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 6px 16px rgba(0, 10, 50, 0.45));
+    }
+
+    .headline {
+        margin-top: 64px;
+        font-size: 66px;
+        font-weight: 800;
+        line-height: 1.08;
+        letter-spacing: -1px;
+        text-shadow: 0 8px 26px rgba(0, 10, 50, 0.45);
+    }
+
+    .headline em {
+        font-style: normal;
+        background: linear-gradient(90deg, #7fd8ff 0%, #a5b4ff 60%, #e2b8ff 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+    }
+
+    .sub {
+        margin-top: 26px;
+        color: #cfe0ff;
+        font-size: 28px;
+        line-height: 1.45;
+    }
+
+    .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-top: 40px;
+        width: 620px;
+    }
+
+    .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        height: 50px;
+        padding: 0 20px;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        border-radius: 25px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.06));
+        box-shadow:
+            0 3px 0 rgba(0, 20, 80, 0.45),
+            0 12px 24px rgba(0, 8, 40, 0.35),
+            inset 0 1px 0 rgba(255, 255, 255, 0.5);
+        color: #ffffff;
+        font-size: 22px;
+        font-weight: 700;
+    }
+
+    .chip i {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        box-shadow: 0 0 10px currentColor;
+    }
+
+    /* ---------- 3D scene ---------- */
+    .scene {
+        position: absolute;
+        left: 800px;
+        top: 70px;
+        width: 1060px;
+        height: 940px;
+        perspective: 2000px;
+        perspective-origin: 45% 45%;
+    }
+
+    .stage {
+        position: absolute;
+        inset: 0;
+        transform-style: preserve-3d;
+    }
+
+    /* Generic extruded slab: .slab > .face + .edge layers */
+    .slab {
+        position: absolute;
+        transform-style: preserve-3d;
+    }
+
+    .slab > .edge {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+    }
+
+    .slab > .face {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        overflow: hidden;
+    }
+
+    /* Widget */
+    .widget {
+        left: 150px;
+        top: 170px;
+        width: 780px;
+        height: 590px;
+        border-radius: 30px;
+        transform: translateZ(-120px) rotateY(-22deg) rotateX(10deg) rotateZ(-3deg);
+    }
+
+    .widget > .edge { background: #9db6dc; }
+
+    .widget > .face {
+        background: #f8fbff;
+        box-shadow: inset 0 2px 0 #ffffff;
+    }
+
+    .widget-shadow {
+        position: absolute;
+        left: 190px;
+        top: 770px;
+        width: 720px;
+        height: 90px;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(0, 6, 30, 0.65), transparent);
+        filter: blur(14px);
+        transform: rotateX(70deg);
+    }
+
+    .toolbar {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 84px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 26px;
+    }
+
+    .tgroup { display: flex; align-items: center; gap: 12px; }
+
+    .tbtn {
+        width: 48px;
+        height: 48px;
+        border: 1px solid #e3e8f0;
+        border-radius: 50%;
+        background: linear-gradient(180deg, #ffffff, #f1f5fb);
+        box-shadow: 0 3px 0 #d6deea, 0 6px 12px rgba(20, 60, 120, 0.12);
+        display: grid;
+        place-items: center;
+    }
+
+    .tbtn svg {
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: #0878ff;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    .zoomval {
+        min-width: 64px;
+        color: #344054;
+        font-size: 17px;
+        font-weight: 600;
+        text-align: center;
+    }
+
+    .ttitle { color: #2b3038; font-size: 20px; font-weight: 700; }
+
+    .viewer {
+        position: absolute;
+        left: 22px;
+        right: 22px;
+        top: 90px;
+        bottom: 22px;
+        border: 1px solid #e4e7ec;
+        border-radius: 18px;
+        background: #ffffff;
+        overflow: hidden;
+        transform-style: preserve-3d;
+    }
+
+    .vbar {
+        height: 54px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        border-bottom: 1px solid #e4e7ec;
+        color: #475467;
+        font-size: 15px;
+    }
+
+    .vbtn {
+        width: 32px;
+        height: 32px;
+        border: 1px solid #d0d5dd;
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        background: #fff;
+    }
+
+    .vbtn svg { width: 16px; height: 16px; fill: none; stroke: #344054; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+    .pagebox {
+        width: 46px;
+        height: 32px;
+        border: 1px solid #d0d5dd;
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        color: #344054;
+    }
+
+    .stagebg {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 55px;
+        bottom: 34px;
+        background: linear-gradient(180deg, #eef1f5, #e5eaf1);
+    }
+
+    .vfoot {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 34px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        border-top: 1px solid #e4e7ec;
+        background: #f8f9fb;
+        color: #667085;
+        font-size: 13px;
+    }
+
+    /* Page lifted out of the viewer */
+    .page {
+        position: absolute;
+        left: 50%;
+        top: 168px;
+        width: 350px;
+        height: 440px;
+        margin-left: -175px;
+        border-radius: 6px;
+        transform: translateZ(45px) rotateZ(1deg);
+    }
+
+    .page > .edge { background: #cdd8e8; }
+
+    .page > .face {
+        background: #ffffff;
+        padding: 34px 32px;
+    }
+
+    .line { height: 10px; border-radius: 5px; background: #dde4ee; margin-top: 12px; }
+    .title { height: 22px; width: 62%; border-radius: 5px; background: #1f2937; }
+    .subt { height: 11px; width: 40%; border-radius: 6px; background: #98a2b3; margin-top: 14px; margin-bottom: 26px; }
+
+    .chart {
+        position: relative;
+        height: 140px;
+        margin-top: 22px;
+        border-radius: 12px;
+        background: linear-gradient(180deg, #f5f8ff, #eaf1ff);
+        display: flex;
+        align-items: flex-end;
+        gap: 18px;
+        padding: 0 26px 18px;
+    }
+
+    .bar {
+        flex: 1;
+        border-radius: 6px 6px 3px 3px;
+        background: linear-gradient(90deg, #0b5fd6 0%, #3d8dff 55%, #8cc0ff 100%);
+        box-shadow: 4px 0 0 #0a4fb8;
+    }
+
+    .pageshadow {
+        position: absolute;
+        left: 50%;
+        top: 190px;
+        width: 350px;
+        height: 440px;
+        margin-left: -165px;
+        border-radius: 10px;
+        background: rgba(10, 30, 70, 0.35);
+        filter: blur(26px);
+        transform: translateZ(2px);
+    }
+
+    .zoom-callout {
+        position: absolute;
+        right: 40px;
+        top: 360px;
+        width: 150px;
+        height: 150px;
+        transform: translateZ(140px);
+    }
+
+    /* Glass magnifier floating over the page */
+    .lens {
+        position: absolute;
+        width: 180px;
+        height: 180px;
+        border-radius: 50%;
+        background:
+            radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.15) 30%, transparent 55%),
+            radial-gradient(circle at 60% 70%, rgba(120, 190, 255, 0.35), rgba(30, 110, 255, 0.12) 60%, rgba(10, 60, 200, 0.25) 100%);
+        border: 16px solid transparent;
+        box-shadow:
+            0 0 0 16px #0878ff,
+            0 0 0 22px #0a4fb8,
+            0 36px 50px rgba(2, 10, 40, 0.55),
+            inset 0 0 30px rgba(255, 255, 255, 0.45);
+        -webkit-backdrop-filter: blur(1px) saturate(1.2);
+        backdrop-filter: blur(1px) saturate(1.2);
+    }
+
+    .handle {
+        position: absolute;
+        width: 150px;
+        height: 42px;
+        border-radius: 21px;
+        background: linear-gradient(180deg, #2b5bb8 0%, #0b2a5b 55%, #061a3d 100%);
+        box-shadow: 0 20px 30px rgba(2, 10, 40, 0.5), inset 0 3px 0 rgba(255, 255, 255, 0.25);
+    }
+
+    /* Floating file cards */
+    .card {
+        width: 180px;
+        height: 226px;
+        border-radius: 20px;
+    }
+
+    .card > .edge { background: #a9bcd8; }
+
+    .card > .face {
+        background: linear-gradient(160deg, #ffffff 0%, #eef3fb 100%);
+        padding: 24px 22px;
+        box-shadow: inset 0 2px 0 #ffffff;
+    }
+
+    .card .badge {
+        position: absolute;
+        left: 22px;
+        bottom: 22px;
+        padding: 9px 14px;
+        border-radius: 10px;
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+    }
+
+    .card .glyph {
+        position: absolute;
+        left: 22px;
+        right: 22px;
+        top: 26px;
+        height: 110px;
+    }
+
+    .cardshadow {
+        position: absolute;
+        width: 180px;
+        height: 60px;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(0, 6, 30, 0.55), transparent);
+        filter: blur(10px);
+    }
+</style>
+</head>
+<body>
+<div class="canvas">
+    <div class="floor"></div>
+
+    <div class="ring" style="left: 1500px; top: -150px; width: 420px; height: 420px; transform: rotate(-20deg);"></div>
+    <div class="orb violet" style="left: 74px; top: 900px; width: 120px; height: 120px;"></div>
+    <div class="orb cyan" style="left: 760px; top: 120px; width: 54px; height: 54px;"></div>
+    <div class="orb" style="left: 1830px; top: 470px; width: 60px; height: 70px;"></div>
+    <div class="orb violet" style="left: 860px; top: 900px; width: 40px; height: 40px;"></div>
+
+    <!-- Copy -->
+    <div class="copy">
+        <div class="brand">
+            <div class="brand-mark">
+                <svg viewBox="0 0 76 76">
+                    <path d="M18 6h28l14 14v46a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4z" fill="#e8f1ff" stroke="#0878ff" stroke-width="4.5" stroke-linejoin="round"/>
+                    <path d="M46 6v14h14" fill="none" stroke="#0878ff" stroke-width="4.5" stroke-linejoin="round"/>
+                    <circle cx="35" cy="42" r="11" fill="#ffffff" stroke="#0878ff" stroke-width="4.5"/>
+                    <path d="M43 50l9 9" stroke="#0b2a5b" stroke-width="6" stroke-linecap="round"/>
+                </svg>
+            </div>
+            <div class="brand-name">FileVista</div>
+        </div>
+
+        <div class="headline">One viewer for<br><em>every file type</em></div>
+
+        <div class="sub">Preview documents, spreadsheets, slides, images,<br>media and code right inside your Mendix app.</div>
+
+        <div class="chips">
+            <span class="chip"><i style="color:#ff6b6b;background:#ff6b6b"></i>PDF</span>
+            <span class="chip"><i style="color:#5aa9ff;background:#5aa9ff"></i>DOCX</span>
+            <span class="chip"><i style="color:#3ddc84;background:#3ddc84"></i>XLSX</span>
+            <span class="chip"><i style="color:#ff9f43;background:#ff9f43"></i>PPTX</span>
+            <span class="chip"><i style="color:#2ee6c5;background:#2ee6c5"></i>Images</span>
+            <span class="chip"><i style="color:#b388ff;background:#b388ff"></i>Video &amp; Audio</span>
+            <span class="chip"><i style="color:#e0e7ff;background:#e0e7ff"></i>Text &amp; Code</span>
+        </div>
+    </div>
+
+    <!-- 3D scene -->
+    <div class="scene">
+        <div class="stage">
+            <div class="widget-shadow"></div>
+
+            <!-- Back cards (behind the widget) -->
+            <div class="slab card" data-depth="10" style="left: 720px; top: 30px; transform: translateZ(-260px) rotateY(-24deg) rotateX(8deg) rotateZ(10deg);">
+                <div class="face">
+                    <div class="glyph">
+                        <div style="height:66px;border-radius:8px;background:linear-gradient(135deg,#ffb37a,#ff7a3d);"></div>
+                        <div class="line" style="width:80%"></div>
+                        <div class="line" style="width:55%"></div>
+                    </div>
+                    <span class="badge" style="background:#fff1e6;color:#ea580c">PPTX</span>
+                </div>
+            </div>
+
+            <!-- Main widget -->
+            <div class="slab widget" data-depth="22">
+                <div class="face">
+                    <div class="toolbar">
+                        <div class="tgroup">
+                            <div class="tbtn"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M16 16l5 5M7.5 10.8h6.6"/></svg></div>
+                            <div class="zoomval">150%</div>
+                            <div class="tbtn"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="M16 16l5 5M10.8 7.5v6.6M7.5 10.8h6.6"/></svg></div>
+                        </div>
+                        <div class="ttitle">Annual Report 2026.pdf</div>
+                        <div class="tgroup">
+                            <div class="tbtn"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2"/></svg></div>
+                            <div class="tbtn"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></div>
+                        </div>
+                    </div>
+
+                    <div class="viewer">
+                        <div class="vbar">
+                            <div class="vbtn"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></div>
+                            <span>Page</span>
+                            <div class="pagebox">2</div>
+                            <span>of 12</span>
+                            <div class="vbtn"><svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></div>
+                        </div>
+                        <div class="stagebg"></div>
+                        <div class="vfoot"><span>12 pages</span><span>150% of actual size</span></div>
+                    </div>
+                </div>
+
+                <!-- Page lifted out of the screen -->
+                <div class="pageshadow"></div>
+                <div class="slab page" data-depth="6">
+                    <div class="face">
+                        <div class="title"></div>
+                        <div class="subt"></div>
+                        <div class="line" style="width:100%"></div>
+                        <div class="line" style="width:92%"></div>
+                        <div class="line" style="width:97%"></div>
+                        <div class="line" style="width:64%"></div>
+                        <div class="chart">
+                            <div class="bar" style="height:34%"></div>
+                            <div class="bar" style="height:52%"></div>
+                            <div class="bar" style="height:44%"></div>
+                            <div class="bar" style="height:72%"></div>
+                            <div class="bar" style="height:90%"></div>
+                        </div>
+                        <div class="line" style="width:100%;margin-top:26px"></div>
+                        <div class="line" style="width:78%"></div>
+                    </div>
+                </div>
+
+                <!-- Magnifier hovering above the page -->
+                <div style="position:absolute;left:500px;top:300px;transform:translateZ(150px);transform-style:preserve-3d;">
+                    <div class="handle" style="left:128px;top:162px;transform:rotate(45deg);transform-origin:0 50%;"></div>
+                    <div class="lens"></div>
+                </div>
+            </div>
+
+            <!-- Front cards (in front of the widget) -->
+            <div class="cardshadow" style="left: 60px; top: 790px; transform: rotateX(70deg);"></div>
+            <div class="slab card" data-depth="10" style="left: 30px; top: 540px; transform: translateZ(140px) rotateY(18deg) rotateX(10deg) rotateZ(-10deg);">
+                <div class="face">
+                    <div class="glyph" style="display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:24px;gap:5px;">
+                        <div style="background:#bbf7d0;border-radius:4px"></div><div style="background:#dcfce7;border-radius:4px"></div><div style="background:#dcfce7;border-radius:4px"></div>
+                        <div style="background:#dcfce7;border-radius:4px"></div><div style="background:#86efac;border-radius:4px"></div><div style="background:#dcfce7;border-radius:4px"></div>
+                        <div style="background:#dcfce7;border-radius:4px"></div><div style="background:#dcfce7;border-radius:4px"></div><div style="background:#4ade80;border-radius:4px"></div>
+                        <div style="background:#dcfce7;border-radius:4px"></div><div style="background:#dcfce7;border-radius:4px"></div><div style="background:#dcfce7;border-radius:4px"></div>
+                    </div>
+                    <span class="badge" style="background:#e7f8ee;color:#15803d">XLSX</span>
+                </div>
+            </div>
+
+            <div class="cardshadow" style="left: 790px; top: 850px; transform: rotateX(70deg);"></div>
+            <div class="slab card" data-depth="10" style="left: 770px; top: 610px; transform: translateZ(80px) rotateY(-26deg) rotateX(10deg) rotateZ(8deg);">
+                <div class="face">
+                    <div class="glyph">
+                        <div style="position:relative;height:110px;border-radius:12px;background:linear-gradient(135deg,#8b5cf6,#4c1d95);display:grid;place-items:center;">
+                            <div style="width:0;height:0;border-left:30px solid #ffffff;border-top:19px solid transparent;border-bottom:19px solid transparent;margin-left:8px;filter:drop-shadow(0 4px 6px rgba(0,0,0,.3))"></div>
+                        </div>
+                    </div>
+                    <span class="badge" style="background:#f3e8ff;color:#7c3aed">MP4</span>
+                </div>
+            </div>
+
+            <div class="slab card" data-depth="10" style="left: 40px; top: 60px; transform: translateZ(60px) rotateY(24deg) rotateX(-6deg) rotateZ(-8deg); width:160px; height:200px;">
+                <div class="face" style="font-family:Consolas,monospace;font-size:15px;line-height:1.7;">
+                    <div style="color:#7c3aed">&lt;/&gt;</div>
+                    <div><span style="color:#d73a49">const</span> <span style="color:#005cc5">fv</span></div>
+                    <div style="color:#22863a">&nbsp;&nbsp;"view"</div>
+                    <span class="badge" style="background:#eef2ff;color:#4338ca;font-family:Segoe UI,Arial;">CODE</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Give every .slab real thickness: stack edge layers behind its face.
+    document.querySelectorAll(".slab").forEach(slab => {
+        const depth = Number(slab.dataset.depth || 8);
+        const face = slab.querySelector(":scope > .face");
+        for (let i = depth; i >= 1; i--) {
+            const edge = document.createElement("div");
+            edge.className = "edge";
+            edge.style.transform = `translateZ(${-i}px)`;
+            edge.style.filter = `brightness(${0.78 + (0.22 * (depth - i)) / depth})`;
+            slab.insertBefore(edge, face);
+        }
+        face.style.transform = "translateZ(0.5px)";
+    });
+</script>
+</body>
+</html>

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>FileVista icon</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+        width: 512px;
+        height: 512px;
+        overflow: hidden;
+        background: transparent;
+    }
+
+    /* Rounded tile with a bevelled, glossy surface */
+    .tile {
+        position: absolute;
+        left: 16px;
+        top: 12px;
+        width: 480px;
+        height: 480px;
+        border-radius: 108px;
+        background:
+            radial-gradient(420px 300px at 30% 10%, rgba(255, 255, 255, 0.35), transparent 60%),
+            radial-gradient(360px 360px at 80% 90%, rgba(120, 80, 255, 0.45), transparent 70%),
+            linear-gradient(145deg, #2f8bff 0%, #0b5fd6 45%, #0a2f86 100%);
+        box-shadow:
+            inset 0 4px 0 rgba(255, 255, 255, 0.45),
+            inset 0 -10px 24px rgba(0, 10, 60, 0.45),
+            0 8px 0 #0a2a6b,
+            0 18px 28px rgba(0, 10, 40, 0.35);
+        overflow: hidden;
+    }
+
+    .scene {
+        position: absolute;
+        inset: 0;
+        perspective: 900px;
+        perspective-origin: 50% 40%;
+    }
+
+    .stack {
+        position: absolute;
+        inset: 0;
+        transform-style: preserve-3d;
+        transform: rotateX(16deg) rotateY(-20deg) rotateZ(-4deg);
+    }
+
+    .slab { position: absolute; transform-style: preserve-3d; }
+    .slab > .edge, .slab > .face { position: absolute; inset: 0; border-radius: inherit; }
+    .slab > .face { overflow: hidden; }
+
+    .doc {
+        width: 210px;
+        height: 268px;
+        border-radius: 22px;
+    }
+
+    .doc > .edge { background: #9fb7da; }
+
+    .doc.back > .face { background: linear-gradient(160deg, #cfe2ff, #93bdf7); }
+    .doc.back > .edge { background: #5f8fd6; }
+
+    .doc.front > .face {
+        background: linear-gradient(160deg, #ffffff 0%, #e9f1ff 100%);
+        box-shadow: inset 0 2px 0 #ffffff;
+        padding: 30px 26px;
+    }
+
+    .fold {
+        position: absolute;
+        right: 0;
+        top: 0;
+        width: 64px;
+        height: 64px;
+        border-bottom-left-radius: 16px;
+        background: linear-gradient(225deg, #2f8bff 0 50%, #bcd6ff 50% 100%);
+        box-shadow: -4px 4px 10px rgba(10, 40, 100, 0.25);
+    }
+
+    .ln { height: 13px; border-radius: 7px; background: #d3deec; margin-top: 15px; }
+    .ln.hd { height: 18px; width: 58%; background: #3d8dff; margin-top: 0; }
+
+    .bars { display: flex; align-items: flex-end; gap: 9px; height: 70px; margin-top: 22px; }
+    .bars i { flex: 1; border-radius: 4px; background: linear-gradient(90deg, #0b5fd6, #6aa8ff); }
+
+    /* Magnifier */
+    .mag {
+        position: absolute;
+        left: 196px;
+        top: 186px;
+        transform-style: preserve-3d;
+        transform: translateZ(90px);
+    }
+
+    .lens {
+        position: absolute;
+        width: 168px;
+        height: 168px;
+        border-radius: 50%;
+        background:
+            radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.25) 26%, transparent 48%),
+            radial-gradient(circle at 62% 72%, rgba(170, 215, 255, 0.55), rgba(60, 140, 255, 0.25) 60%, rgba(20, 70, 200, 0.4) 100%);
+        box-shadow:
+            0 0 0 18px #ffffff,
+            0 0 0 26px #cfe0fb,
+            0 26px 36px rgba(0, 10, 40, 0.5),
+            inset 0 0 26px rgba(255, 255, 255, 0.6);
+    }
+
+    .handle {
+        position: absolute;
+        left: 142px;
+        top: 136px;
+        width: 112px;
+        height: 44px;
+        border-radius: 23px;
+        transform: rotate(45deg);
+        transform-origin: 0 50%;
+        background: linear-gradient(180deg, #4c7fd8 0%, #0b2a5b 55%, #04122e 100%);
+        box-shadow: 0 16px 24px rgba(0, 10, 40, 0.5), inset 0 3px 0 rgba(255, 255, 255, 0.35);
+    }
+
+    .sparkle {
+        position: absolute;
+        width: 26px;
+        height: 26px;
+        background: radial-gradient(circle, #ffffff 0 18%, transparent 20%),
+            linear-gradient(90deg, transparent 45%, #ffffff 45% 55%, transparent 55%),
+            linear-gradient(0deg, transparent 45%, #ffffff 45% 55%, transparent 55%);
+        filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.9));
+        border-radius: 50%;
+    }
+</style>
+</head>
+<body>
+<div class="tile">
+    <div class="scene">
+        <div class="stack">
+            <div class="slab doc back" data-depth="10" style="left: 190px; top: 66px; transform: translateZ(-50px) rotateZ(12deg);">
+                <div class="face"></div>
+            </div>
+
+            <div class="slab doc front" data-depth="14" style="left: 112px; top: 92px;">
+                <div class="face">
+                    <div class="fold"></div>
+                    <div class="ln hd"></div>
+                    <div class="ln" style="width: 86%"></div>
+                    <div class="ln" style="width: 70%"></div>
+                    <div class="bars"><i style="height:40%"></i><i style="height:70%"></i><i style="height:55%"></i><i style="height:95%"></i></div>
+                </div>
+            </div>
+
+            <div class="mag">
+                <div class="handle"></div>
+                <div class="lens"></div>
+            </div>
+        </div>
+    </div>
+    <div class="sparkle" style="left: 392px; top: 70px;"></div>
+    <div class="sparkle" style="left: 70px; top: 360px; transform: scale(0.7);"></div>
+</div>
+
+<script>
+    document.querySelectorAll(".slab").forEach(slab => {
+        const depth = Number(slab.dataset.depth || 8);
+        const face = slab.querySelector(":scope > .face");
+        for (let i = depth; i >= 1; i--) {
+            const edge = document.createElement("div");
+            edge.className = "edge";
+            edge.style.transform = `translateZ(${-i}px)`;
+            edge.style.filter = `brightness(${0.75 + (0.25 * (depth - i)) / depth})`;
+            slab.insertBefore(edge, face);
+        }
+        face.style.transform = "translateZ(0.5px)";
+    });
+</script>
+</body>
+</html>
