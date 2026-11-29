@@ -1,12 +1,29 @@
 import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
-import { getDocument, GlobalWorkerOptions, PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+// Use the *legacy* PDF.js build. The default (modern) build calls very new
+// JavaScript APIs such as Uint8Array.prototype.toHex, Uint8Array.fromBase64,
+// Promise.try and Math.sumPrecise without polyfills, so on any browser that
+// lacks them every PDF fails with "a.toHex is not a function". The legacy
+// build ships core-js polyfills for these. The worker must be the matching
+// legacy build too (see scripts/package-worker.ps1).
+import {
+    getDocument,
+    GlobalWorkerOptions,
+    PDFDocumentLoadingTask,
+    PDFDocumentProxy,
+    RenderTask,
+    version as pdfjsVersion
+} from "pdfjs-dist/legacy/build/pdf.mjs";
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
 import { useElementSize } from "../utils/useElementSize";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./PdfPreview.css";
 
-// Load the worker from the packaged Mendix widget assets.
-GlobalWorkerOptions.workerSrc = new URL("./assets/pdf.worker.min.mjs", import.meta.url).toString();
+// Load the worker from the packaged Mendix widget assets. The version query
+// stops browsers reusing a cached worker from an older widget release: the
+// worker and the API must be the exact same PDF.js version.
+const workerUrl = new URL("./assets/pdf.worker.min.mjs", import.meta.url);
+workerUrl.searchParams.set("v", pdfjsVersion);
+GlobalWorkerOptions.workerSrc = workerUrl.toString();
 
 /** PDF points (1/72 in) to CSS pixels (1/96 in): 100 % = real paper size. */
 const PDF_TO_CSS_UNITS = 96 / 72;

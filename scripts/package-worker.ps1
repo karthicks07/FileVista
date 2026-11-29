@@ -3,7 +3,10 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
-$workerSource = Join-Path $projectRoot "node_modules\pdfjs-dist\build\pdf.worker.min.mjs"
+# Legacy build: polyfilled for browsers without the newest JS APIs
+# (e.g. Uint8Array.prototype.toHex). Must match the build imported in
+# src/components/PdfPreview.tsx.
+$workerSource = Join-Path $projectRoot "node_modules\pdfjs-dist\legacy\build\pdf.worker.min.mjs"
 
 $mpkDirectory = Join-Path $projectRoot "dist"
 

@@ -2,6 +2,12 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **PDF preview error "a.toHex is not a function"**: PDFs failed to open in browsers that do not yet support the newest JavaScript APIs (such as `Uint8Array.prototype.toHex`). The widget now uses PDF.js's polyfilled legacy build for both the viewer and its worker.
+
 ## [1.2.0] - 2026-11-25
 
 ### Added
