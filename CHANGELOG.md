@@ -2,7 +2,7 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
-## [Unreleased]
+## [1.2.1] - 2026-11-29
 
 ### Fixed
 
