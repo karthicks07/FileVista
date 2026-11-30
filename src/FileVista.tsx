@@ -393,9 +393,21 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
                             aria-label="Reload preview"
                             title="Reload"
                         >
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M20 7v5h-5M4 17v-5h5" />
-                                <path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2" />
+                            <svg
+                                className="ufv-refresh-icon"
+                                width="14"
+                                height="17"
+                                viewBox="0 0 14 17"
+                                fill="none"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    d="M5.26416 11.5833H1.09749V15.75M8.59749 4.91667H12.7642V0.75M0.75 5.75284C1.21724 4.59638 1.99953 3.5942 3.00795 2.86019C4.01638 2.12618 5.21154 1.6896 6.45562 1.60042C7.6997 1.51125 8.94311 1.77284 10.0459 2.35551C11.1487 2.93819 12.0652 3.81878 12.6926 4.89677M13.1121 10.7476C12.6449 11.904 11.8626 12.9062 10.8542 13.6402C9.84574 14.3742 8.6518 14.8102 7.40772 14.8994C6.16363 14.9886 4.91921 14.727 3.81641 14.1444C2.7136 13.5617 1.79651 12.6813 1.16911 11.6033"
+                                    stroke="#1877F2"
+                                    strokeWidth="1.5"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                />
                             </svg>
                         </button>
 

@@ -88,6 +88,14 @@
     stroke-linejoin: round;
 }
 
+/* Reload icon is drawn exactly as supplied: 14x17, 1.5px stroke, #1877F2. */
+.ufv-icon-button svg.ufv-refresh-icon {
+    width: 14px;
+    height: 17px;
+    stroke: #1877f2;
+    stroke-width: 1.5;
+}
+
 .ufv-zoom-value {
     min-width: 54px;
     height: 32px;
