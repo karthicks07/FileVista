@@ -2,6 +2,12 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
+## [1.2.2] - 2026-11-30
+
+### Changed
+
+- **New Reload icon**: the Reload button in the toolbar has a new icon, two curved arrows forming a circle, drawn in FileVista blue (#1877F2). The icon keeps its exact size and line weight on every screen size.
+
 ## [1.2.1] - 2026-11-29
 
 ### Fixed
