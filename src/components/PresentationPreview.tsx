@@ -1,6 +1,14 @@
-import { KeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PPTXViewer } from "pptxviewjs";
+import * as XLSX from "xlsx";
 import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
+import {
+    EMPTY_SEARCH_RESULT,
+    MAX_SEARCH_MATCHES,
+    findMatchOffsets,
+    useMatchCursor,
+    useSearchRequest
+} from "../utils/search";
 import { useElementSize } from "../utils/useElementSize";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./PresentationPreview.css";
@@ -18,6 +26,71 @@ const MAX_FIT_WIDTH = 1280;
 
 type ViewerTask = (viewer: PPTXViewer, canvas: HTMLCanvasElement) => Promise<unknown>;
 
+/** One search match: the n-th occurrence (`local`) on a slide (0-based). */
+interface SlideMatch {
+    slide: number;
+    local: number;
+}
+
+const RELATIONSHIPS_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/**
+ * The text of every slide, in slide order. Slides are drawn on a canvas, so
+ * the search reads the text from the .pptx itself: each paragraph's runs
+ * (a:t), one paragraph per line. The zip reader comes with SheetJS (CFB).
+ */
+function readSlideTexts(buffer: ArrayBuffer): string[] {
+    // SheetJS types its bundled CFB/zip reader as `any`.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const cfb: any = XLSX.CFB;
+    const archive = cfb.read(new Uint8Array(buffer), { type: "array" });
+
+    const readXml = (path: string): Document | null => {
+        // CFB looks zip entries up by absolute path ("/ppt/...").
+        const entry = cfb.find(archive, `/${path}`);
+        const content: ArrayLike<number> | undefined = entry?.content;
+
+        return content?.length
+            ? new DOMParser().parseFromString(
+                  new TextDecoder("utf-8").decode(new Uint8Array(content)),
+                  "application/xml"
+              )
+            : null;
+    };
+
+    const presentation = readXml("ppt/presentation.xml");
+    const relationships = readXml("ppt/_rels/presentation.xml.rels");
+
+    if (!presentation || !relationships) {
+        return [];
+    }
+
+    const targets = new Map<string, string>();
+
+    for (const relationship of Array.from(relationships.getElementsByTagName("Relationship"))) {
+        targets.set(relationship.getAttribute("Id") ?? "", relationship.getAttribute("Target") ?? "");
+    }
+
+    return Array.from(presentation.getElementsByTagNameNS("*", "sldId")).map(slideId => {
+        const id = slideId.getAttributeNS(RELATIONSHIPS_NS, "id") ?? slideId.getAttribute("r:id") ?? "";
+        const target = targets.get(id) ?? "";
+        const path = target.startsWith("/") ? target.slice(1) : `ppt/${target}`;
+        const slide = target ? readXml(path) : null;
+
+        if (!slide) {
+            return "";
+        }
+
+        return Array.from(slide.getElementsByTagNameNS("*", "p"))
+            .map(paragraph =>
+                Array.from(paragraph.getElementsByTagNameNS("*", "t"))
+                    .map(run => run.textContent ?? "")
+                    .join("")
+            )
+            .join("\n");
+    });
+}
+
 export function PresentationPreview({ url, fileName, zoom }: PresentationPreviewProps): ReactNode {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewerRef = useRef<PPTXViewer | null>(null);
@@ -29,6 +102,9 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
     const [error, setError] = useState("");
     const [slideCount, setSlideCount] = useState(0);
     const [currentSlide, setCurrentSlide] = useState(0);
+    const [slideTexts, setSlideTexts] = useState<string[]>([]);
+    const { request, report } = useSearchRequest();
+    const query = request.query;
 
     // PPTXViewer draws on one canvas; run every draw call one after another.
     const enqueue = useCallback((task: ViewerTask): void => {
@@ -56,6 +132,7 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
             setError("");
             setSlideCount(0);
             setCurrentSlide(0);
+            setSlideTexts([]);
 
             try {
                 const buffer = await fetchFileBuffer(url, controller.signal);
@@ -95,6 +172,14 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
                 }
 
                 viewerRef.current = viewer;
+
+                try {
+                    setSlideTexts(readSlideTexts(buffer));
+                } catch (reason) {
+                    // Search is optional: the slides still show.
+                    console.warn("Unable to read the slide text for search:", reason);
+                }
+
                 setSlideCount(totalSlides);
                 setCurrentSlide(viewer.getCurrentSlideIndex());
                 setReady(true);
@@ -151,6 +236,50 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
             setCurrentSlide(viewer.getCurrentSlideIndex());
         });
     };
+
+    // Search: slides are pictures, so the search jumps to the slide that holds
+    // the match; it cannot highlight the words on the slide.
+    const matches = useMemo(() => {
+        const found: SlideMatch[] = [];
+
+        if (!query) {
+            return found;
+        }
+
+        slideTexts.forEach((text, slide) => {
+            const count = findMatchOffsets(text, query, MAX_SEARCH_MATCHES + 1 - found.length).length;
+
+            for (let local = 0; local < count; local++) {
+                found.push({ slide, local });
+            }
+        });
+
+        return found;
+    }, [slideTexts, query]);
+
+    const capped = matches.length > MAX_SEARCH_MATCHES;
+    const matchCount = capped ? MAX_SEARCH_MATCHES : matches.length;
+    const matchIndex = useMatchCursor(matchCount, request, matches);
+    const currentMatch: SlideMatch | undefined = matches[matchIndex];
+
+    useEffect(() => {
+        if (!query) {
+            report(EMPTY_SEARCH_RESULT);
+        } else {
+            report({ total: matchCount, current: currentMatch ? matchIndex + 1 : 0, searching: false, capped });
+        }
+    }, [query, matchCount, currentMatch, matchIndex, capped, report]);
+
+    useEffect(() => {
+        if (currentMatch && ready) {
+            enqueue(async (viewer, canvas) => {
+                if (viewer.getCurrentSlideIndex() !== currentMatch.slide) {
+                    await viewer.goToSlide(currentMatch.slide, canvas);
+                    setCurrentSlide(viewer.getCurrentSlideIndex());
+                }
+            });
+        }
+    }, [currentMatch, ready, enqueue]);
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         if (event.target !== event.currentTarget) {

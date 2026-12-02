@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github.css";
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
+import { SEARCH_SKIP_ATTRIBUTE, useDomSearch } from "../utils/search";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./TextCodePreview.css";
 
@@ -118,6 +119,9 @@ export function TextCodePreview({ url, fileName, zoom }: TextCodePreviewProps): 
         return content.split("\n").map(escapeHtml);
     }, [content, language, isCode]);
 
+    const [textBody, setTextBody] = useState<HTMLDivElement | null>(null);
+    useDomSearch(textBody, textBody, lines);
+
     const copyContent = async (): Promise<void> => {
         try {
             await navigator.clipboard.writeText(content);
@@ -168,6 +172,7 @@ export function TextCodePreview({ url, fileName, zoom }: TextCodePreviewProps): 
 
             <div
                 className={wrapLines ? "ufv-viewer-body ufv-text-body wrap-lines" : "ufv-viewer-body ufv-text-body"}
+                ref={setTextBody}
                 tabIndex={0}
                 aria-label={fileName}
             >
@@ -176,7 +181,9 @@ export function TextCodePreview({ url, fileName, zoom }: TextCodePreviewProps): 
                     <tbody>
                         {lines.map((line, index) => (
                             <tr key={index}>
-                                <td className="ufv-text-line-number">{index + 1}</td>
+                                <td className="ufv-text-line-number" {...{ [SEARCH_SKIP_ATTRIBUTE]: "" }}>
+                                    {index + 1}
+                                </td>
                                 <td className="ufv-text-code-cell">
                                     <code
                                         className={isCode ? "hljs" : "ufv-text-plain"}

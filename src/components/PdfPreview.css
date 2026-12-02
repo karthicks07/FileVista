@@ -1,10 +1,76 @@
-/* The canvas is sized in pixels by PdfPreview.tsx; it must not be
-   shrunk by CSS, otherwise zooming has no visible effect. */
+/* The page (canvas + text layer) is sized in pixels by PdfPreview.tsx; it
+   must not be shrunk by CSS, otherwise zooming has no visible effect. */
+.ufv-pdf-page {
+    position: relative;
+    max-width: none;
+}
+
 .ufv-pdf-canvas {
+    display: block;
     max-width: none;
 }
 
 /* Pages start at the top; they are centered horizontally only. */
-.ufv-pdf-viewer .ufv-viewer-body--center > .ufv-pdf-canvas {
+.ufv-pdf-viewer .ufv-viewer-body--center > .ufv-pdf-page {
     margin: 0 auto auto;
+}
+
+/*
+ * Invisible text layer built by PDF.js (TextLayer). Each text item is a
+ * transparent span placed over its glyphs on the canvas; search highlights
+ * are painted on these spans. Based on PDF.js web/pdf_viewer.css.
+ */
+.ufv-pdf-text-layer {
+    --min-font-size: 1;
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+    --scale-round-x: 1px;
+    --scale-round-y: 1px;
+
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    line-height: 1;
+    text-align: initial;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+}
+
+.ufv-pdf-text-layer span,
+.ufv-pdf-text-layer br {
+    position: absolute;
+    color: transparent;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+    user-select: text;
+}
+
+.ufv-pdf-text-layer > :not(.markedContent),
+.ufv-pdf-text-layer .markedContent span:not(.markedContent) {
+    --font-height: 0;
+    --scale-x: 1;
+    --rotate: 0deg;
+
+    z-index: 1;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.ufv-pdf-text-layer .markedContent {
+    display: contents;
+}
+
+.ufv-pdf-text-layer span[role="img"] {
+    cursor: default;
+    user-select: none;
+}
+
+.ufv-pdf-text-layer ::selection {
+    background: rgba(0, 102, 255, 0.25);
+    color: transparent;
 }

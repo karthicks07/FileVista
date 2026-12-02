@@ -123,6 +123,12 @@
     outline-offset: 3px;
 }
 
+.ufv-icon-button--active,
+.ufv-icon-button--active:hover:not(:disabled) {
+    border-color: #93b8f5;
+    background: #e8f1ff;
+}
+
 .ufv-icon-button:disabled {
     opacity: 0.4;
     cursor: not-allowed;

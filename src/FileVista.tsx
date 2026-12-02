@@ -10,6 +10,8 @@ import { SpreadsheetPreview } from "./components/SpreadsheetPreview";
 import { PresentationPreview } from "./components/PresentationPreview";
 import { TextCodePreview } from "./components/TextCodePreview";
 import { ViewerMessage, ViewerStatus } from "./components/ViewerShell";
+import { SearchBar } from "./components/SearchBar";
+import { EMPTY_SEARCH_RESULT, SearchContext, SearchContextValue, SearchRequest, SearchResult } from "./utils/search";
 import "./ui/FileVista.css";
 
 type FileCategory =
@@ -30,7 +32,16 @@ interface FileVistaState {
     /** Percentage, 100 = fitted / actual size. */
     zoom: number;
     refreshKey: number;
+    searchOpen: boolean;
+    /** Text in the search box, as typed. */
+    searchText: string;
+    /** What the viewer searches for: the typed text, applied after a short pause. */
+    searchRequest: SearchRequest;
+    searchResult: SearchResult;
 }
+
+/** Pause after typing before the viewer starts searching (ms). */
+const SEARCH_DELAY = 250;
 
 /** Zoom levels used by the toolbar buttons (percent). */
 const ZOOM_LEVELS = [50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300];
@@ -53,6 +64,8 @@ const CATEGORIES: Record<string, FileCategory> = {
     webm: "video",
     ogv: "video",
     mov: "video",
+    mkv: "video",
+    m4v: "video",
 
     mp3: "audio",
     wav: "audio",
@@ -126,6 +139,9 @@ const SUPPORTED_EXTENSIONS = new Set(
     })
 );
 
+/** Viewers with text the in-widget search can find. */
+const SEARCHABLE_CATEGORIES = new Set<FileCategory>(["pdf", "document", "spreadsheet", "presentation", "text", "code"]);
+
 /** Viewers where zooming makes sense. */
 const ZOOMABLE_CATEGORIES = new Set<FileCategory>([
     "pdf",
@@ -139,6 +155,9 @@ const ZOOMABLE_CATEGORIES = new Set<FileCategory>([
 
 export class FileVista extends Component<FileVistaContainerProps, FileVistaState> {
     private viewerRef = createRef<HTMLDivElement>();
+    private searchInputRef = createRef<HTMLInputElement>();
+    private searchTimer: ReturnType<typeof setTimeout> | undefined;
+    private searchContext: SearchContextValue;
 
     constructor(props: FileVistaContainerProps) {
         super(props);
@@ -146,23 +165,165 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
         this.state = {
             isFullscreen: false,
             zoom: 100,
-            refreshKey: 0
+            refreshKey: 0,
+            searchOpen: false,
+            searchText: "",
+            searchRequest: { query: "", step: 0, direction: 1 },
+            searchResult: EMPTY_SEARCH_RESULT
         };
+        this.searchContext = { request: this.state.searchRequest, report: this.handleSearchReport };
     }
 
     componentDidMount(): void {
         document.addEventListener("fullscreenchange", this.handleFullscreenChange);
+        document.addEventListener("keydown", this.handleDocumentKeyDown, true);
     }
 
     componentDidUpdate(previousProps: FileVistaContainerProps): void {
+        if (previousProps.file?.value?.uri === this.props.file?.value?.uri) {
+            return;
+        }
+
         // A different file starts again at 100 %.
-        if (previousProps.file?.value?.uri !== this.props.file?.value?.uri && this.state.zoom !== 100) {
+        if (this.state.zoom !== 100) {
             this.setState({ zoom: 100 });
+        }
+
+        if (this.state.searchOpen && !this.isSearchable()) {
+            this.closeSearch();
         }
     }
 
     componentWillUnmount(): void {
         document.removeEventListener("fullscreenchange", this.handleFullscreenChange);
+        document.removeEventListener("keydown", this.handleDocumentKeyDown, true);
+        clearTimeout(this.searchTimer);
+    }
+
+    /**
+     * Ctrl+F (Cmd+F on macOS) opens the widget's own search while the widget
+     * has focus or is fullscreen: the browser's find bar cannot see text drawn
+     * on a canvas (PDF pages, slides). For other file types, or when focus is
+     * elsewhere on the page, the browser's own Ctrl+F is left alone.
+     */
+    private handleDocumentKeyDown = (event: KeyboardEvent): void => {
+        const container = this.viewerRef.current;
+
+        if (!container || event.defaultPrevented) {
+            return;
+        }
+
+        const active = document.fullscreenElement === container || container.contains(document.activeElement);
+
+        if (!active) {
+            return;
+        }
+
+        const isFind = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f";
+
+        if (isFind && this.isSearchable()) {
+            event.preventDefault();
+            this.openSearch();
+        } else if (event.key === "F3" && this.state.searchOpen) {
+            event.preventDefault();
+            this.moveSearch(event.shiftKey ? -1 : 1);
+        }
+    };
+
+    private openSearch = (): void => {
+        const focusInput = (): void => {
+            this.searchInputRef.current?.focus();
+            this.searchInputRef.current?.select();
+        };
+
+        if (this.state.searchOpen) {
+            focusInput();
+        } else {
+            this.setState({ searchOpen: true }, focusInput);
+        }
+    };
+
+    private closeSearch = (): void => {
+        clearTimeout(this.searchTimer);
+        const hadFocus = this.searchInputRef.current === document.activeElement;
+
+        this.setState(
+            current => ({
+                searchOpen: false,
+                searchText: "",
+                searchRequest: { query: "", step: current.searchRequest.step, direction: 1 },
+                searchResult: EMPTY_SEARCH_RESULT
+            }),
+            () => {
+                // Keep keyboard focus inside the widget (fullscreen, arrow keys).
+                if (hadFocus) {
+                    this.viewerRef.current?.querySelector<HTMLElement>(".ufv-viewer-body[tabindex='0']")?.focus();
+                }
+            }
+        );
+    };
+
+    private toggleSearch = (): void => {
+        if (this.state.searchOpen) {
+            this.closeSearch();
+        } else {
+            this.openSearch();
+        }
+    };
+
+    private handleSearchChange = (value: string): void => {
+        clearTimeout(this.searchTimer);
+        this.setState({ searchText: value }, () => {
+            this.searchTimer = setTimeout(() => this.applySearchText(), SEARCH_DELAY);
+        });
+    };
+
+    /** Sends the typed text to the viewer. Returns false if it was already sent. */
+    private applySearchText(): boolean {
+        clearTimeout(this.searchTimer);
+        const query = this.state.searchText.trim() ? this.state.searchText : "";
+
+        if (query === this.state.searchRequest.query) {
+            return false;
+        }
+
+        this.setState(current => ({
+            searchRequest: { query, step: current.searchRequest.step, direction: 1 }
+        }));
+        return true;
+    }
+
+    private moveSearch = (direction: 1 | -1): void => {
+        // Enter right after typing runs the search instead of skipping a match.
+        if (this.applySearchText()) {
+            return;
+        }
+
+        this.setState(current => ({
+            searchRequest: { ...current.searchRequest, step: current.searchRequest.step + 1, direction }
+        }));
+    };
+
+    private handleSearchReport = (result: SearchResult): void => {
+        this.setState(current => {
+            const previous = current.searchResult;
+            const unchanged =
+                previous.total === result.total &&
+                previous.current === result.current &&
+                previous.searching === result.searching &&
+                previous.capped === result.capped;
+
+            return unchanged ? null : { searchResult: result };
+        });
+    };
+
+    /** Same object until the request changes, so viewers do not search again. */
+    private getSearchContext(): SearchContextValue {
+        if (this.searchContext.request !== this.state.searchRequest) {
+            this.searchContext = { request: this.state.searchRequest, report: this.handleSearchReport };
+        }
+
+        return this.searchContext;
     }
 
     private handleFullscreenChange = (): void => {
@@ -237,6 +398,14 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
         );
     }
 
+    private isSearchable(): boolean {
+        return (
+            Boolean(this.getFile()?.uri) &&
+            SUPPORTED_EXTENSIONS.has(this.getFileExtension()) &&
+            SEARCHABLE_CATEGORIES.has(this.getFileCategory())
+        );
+    }
+
     private getContainerStyle(): CSSProperties {
         const { heightUnit, height } = this.props;
         const value = height && height > 0 ? height : 600;
@@ -275,11 +444,7 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
         }
 
         if (!file || !fileUrl) {
-            return this.renderMessage(
-                "FILE",
-                "No file selected",
-                "Configure a System.FileDocument object in the widget properties."
-            );
+            return this.renderMissingFile();
         }
 
         if (!SUPPORTED_EXTENSIONS.has(extension)) {
@@ -314,6 +479,45 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
         }
     }
 
+    /**
+     * Mendix sent no usable file. Says which case it is, because "nothing
+     * configured" and "this object's file cannot be read" need different fixes.
+     */
+    private renderMissingFile(): ReactNode {
+        const property = this.props.file;
+        const file = property?.value;
+
+        if (!property) {
+            return this.renderMessage(
+                "FILE",
+                "No file selected",
+                "Configure a System.FileDocument object in the widget properties."
+            );
+        }
+
+        console.warn("FileVista: no file to preview.", {
+            status: property.status,
+            name: file?.name,
+            uri: file?.uri
+        });
+
+        if (property.status === ValueStatus.Unavailable) {
+            return this.renderMessage(
+                "FILE",
+                "File not available",
+                "The file of this object could not be read. Check that the object exists, that its file was uploaded completely (large videos can exceed the upload size limit), and that the current user role can read it."
+            );
+        }
+
+        return this.renderMessage(
+            file?.name ? file.name.split(".").pop()?.toUpperCase() ?? "FILE" : "FILE",
+            "File has no content",
+            `${
+                file?.name || "This file"
+            } has no stored content. Upload the file again and make sure the upload finishes.`
+        );
+    }
+
     private renderMessage(badge: string, title: string, message: string): ReactNode {
         return (
             <div className="ufv-viewer">
@@ -330,6 +534,8 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
         const { zoom, isFullscreen, refreshKey } = this.state;
         const headerText = this.props.headert?.value ?? "";
         const zoomUnavailable = hasFile && !canZoom ? "Zoom is not available for this file type" : undefined;
+        const canSearch = this.isSearchable();
+        const { searchOpen, searchText, searchRequest, searchResult } = this.state;
 
         return (
             <div
@@ -387,6 +593,23 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
                     <div className="ufv-toolbar-group ufv-toolbar-right">
                         <button
                             type="button"
+                            className={classNames("ufv-icon-button", { "ufv-icon-button--active": searchOpen })}
+                            onClick={this.toggleSearch}
+                            disabled={!canSearch && !searchOpen}
+                            aria-label="Find in document"
+                            aria-pressed={searchOpen}
+                            title={
+                                hasFile && !canSearch ? "Search is not available for this file type" : "Find (Ctrl+F)"
+                            }
+                        >
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <circle cx="10.8" cy="10.8" r="6.8" />
+                                <path d="M16 16l5 5" />
+                            </svg>
+                        </button>
+
+                        <button
+                            type="button"
                             className="ufv-icon-button"
                             onClick={this.handleRefresh}
                             disabled={!hasFile}
@@ -433,10 +656,25 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
                 </div>
 
                 <div className="ufv-preview-area">
-                    {/* Keyed by file and reload counter: every viewer starts with fresh state. */}
-                    <div className="ufv-preview-content" key={`${refreshKey}|${this.getFile()?.uri ?? ""}`}>
-                        {this.renderPreview()}
-                    </div>
+                    {searchOpen && (
+                        <SearchBar
+                            inputRef={this.searchInputRef}
+                            value={searchText}
+                            activeQuery={searchRequest.query}
+                            result={searchResult}
+                            onChange={this.handleSearchChange}
+                            onNext={() => this.moveSearch(1)}
+                            onPrevious={() => this.moveSearch(-1)}
+                            onClose={this.closeSearch}
+                        />
+                    )}
+
+                    <SearchContext.Provider value={this.getSearchContext()}>
+                        {/* Keyed by file and reload counter: every viewer starts with fresh state. */}
+                        <div className="ufv-preview-content" key={`${refreshKey}|${this.getFile()?.uri ?? ""}`}>
+                            {this.renderPreview()}
+                        </div>
+                    </SearchContext.Provider>
                 </div>
             </div>
         );

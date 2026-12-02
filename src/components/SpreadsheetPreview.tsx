@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
+import { SEARCH_SKIP_ATTRIBUTE, useDomSearch } from "../utils/search";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./SpreadsheetPreview.css";
 
@@ -132,6 +133,10 @@ export function SpreadsheetPreview({ url, fileName, zoom }: SpreadsheetPreviewPr
     const rows = useMemo(() => sheet?.rows ?? [], [sheet]);
     const columnCount = useMemo(() => rows.reduce((max, row) => Math.max(max, row.length), 0), [rows]);
 
+    // Searches the worksheet on screen; row numbers and column letters are skipped.
+    const [gridBody, setGridBody] = useState<HTMLDivElement | null>(null);
+    useDomSearch(gridBody, gridBody, rows);
+
     if (loading || error || !spreadsheet) {
         return (
             <div className="ufv-viewer ufv-spreadsheet-viewer">
@@ -170,12 +175,17 @@ export function SpreadsheetPreview({ url, fileName, zoom }: SpreadsheetPreviewPr
                 </div>
             )}
 
-            <div className="ufv-viewer-body ufv-spreadsheet-body" tabIndex={0} aria-label={`Worksheet ${activeSheet}`}>
+            <div
+                className="ufv-viewer-body ufv-spreadsheet-body"
+                ref={setGridBody}
+                tabIndex={0}
+                aria-label={`Worksheet ${activeSheet}`}
+            >
                 {rows.length === 0 || columnCount === 0 ? (
                     <div className="ufv-spreadsheet-empty">This worksheet is empty.</div>
                 ) : (
                     <table className="ufv-spreadsheet-grid" style={{ zoom }}>
-                        <thead>
+                        <thead {...{ [SEARCH_SKIP_ATTRIBUTE]: "" }}>
                             <tr>
                                 <th className="ufv-spreadsheet-row-header" aria-label="Row" />
                                 {Array.from({ length: columnCount }, (_, index) => (
@@ -187,7 +197,9 @@ export function SpreadsheetPreview({ url, fileName, zoom }: SpreadsheetPreviewPr
                         <tbody>
                             {rows.map((row, rowIndex) => (
                                 <tr key={rowIndex}>
-                                    <th className="ufv-spreadsheet-row-header">{rowIndex + 1}</th>
+                                    <th className="ufv-spreadsheet-row-header" {...{ [SEARCH_SKIP_ATTRIBUTE]: "" }}>
+                                        {rowIndex + 1}
+                                    </th>
 
                                     {Array.from({ length: columnCount }, (_, columnIndex) => (
                                         <td key={columnIndex} title={row[columnIndex] || undefined}>

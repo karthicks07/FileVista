@@ -1,0 +1,93 @@
+/* Search bar: sits between the toolbar and the viewer, styled like the
+   viewers' own control bars (see ViewerShell.css). */
+.ufv-search-bar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    margin-bottom: 8px;
+    padding: 6px 12px;
+    border: 1px solid #e4e7ec;
+    border-radius: 12px;
+    background: #ffffff;
+    box-sizing: border-box;
+}
+
+.ufv-search-field {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 30px;
+    padding: 0 10px;
+    border: 1px solid #d0d5dd;
+    border-radius: 6px;
+    background: #ffffff;
+    box-sizing: border-box;
+    cursor: text;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ufv-search-field:focus-within {
+    border-color: #2684ff;
+    box-shadow: 0 0 0 3px rgba(38, 132, 255, 0.15);
+}
+
+.ufv-search-field svg {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: #0878ff;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ufv-search-input {
+    flex: 1 1 auto;
+    min-width: 40px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: #344054;
+    font: inherit;
+    font-size: 13px;
+}
+
+.ufv-search-input::placeholder {
+    color: #98a2b3;
+}
+
+.ufv-search-status {
+    flex-shrink: 0;
+    color: #667085;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ufv-search-status--empty {
+    color: #b42318;
+}
+
+/* Match highlighting (CSS Custom Highlight API, see utils/search.ts).
+   Translucent and without a text colour, so it also works over PDF pages,
+   where the text is drawn on the canvas below transparent spans. */
+::highlight(ufv-search-match) {
+    background-color: rgba(255, 200, 0, 0.4);
+}
+
+::highlight(ufv-search-current) {
+    background-color: rgba(255, 120, 0, 0.55);
+}
+
+@media (max-width: 600px) {
+    .ufv-search-bar {
+        padding: 6px 8px;
+    }
+}

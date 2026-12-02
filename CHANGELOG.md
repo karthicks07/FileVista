@@ -2,6 +2,23 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
+## [1.2.3] - 2026-12-02
+
+### Added
+
+- **Find in document**: press Ctrl+F (Cmd+F on macOS), or click the new search button in the toolbar, to open FileVista's own search bar. The browser's find bar could not see text in PDFs and presentations, because they are drawn as images. The search bar looks and works the same for every file type: it shows "3 of 12", Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, and Esc closes it. Search ignores upper and lower case and wraps around at the end.
+  - **PDF**: searches every page, opens the page with the match and highlights it. Highlights stay in place when you zoom. Page text can now also be selected and copied.
+  - **Word**: highlights every match and scrolls to the current one.
+  - **Spreadsheets**: searches the worksheet on screen, skipping row numbers and column letters.
+  - **Text and code**: highlights every match, skipping line numbers.
+  - **Presentations**: jumps to the slide that contains the match. Words on the slide are not highlighted.
+  - Images, video and audio have no text to search, so the search button is disabled for them.
+- **MKV and M4V videos** can now be played. Most MKV files play in Chrome and Edge; Safari does not support MKV.
+
+### Changed
+
+- **Clearer message when no file can be shown**: "No file selected" now appears only when no file is configured. When Mendix cannot provide the object's file, FileVista shows "File not available", with the usual causes: the object is not saved yet, the upload did not finish, or the user role cannot read it. A file without stored content shows "File has no content". The details are also written to the browser console.
+
 ## [1.2.2] - 2026-11-30
 
 ### Changed

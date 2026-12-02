@@ -1,7 +1,8 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
 import { useElementSize } from "../utils/useElementSize";
+import { useDomSearch } from "../utils/search";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./DocxPreview.css";
 
@@ -15,9 +16,15 @@ interface DocxPreviewProps {
 const DOCX_CLASS_NAME = "ufv-docx-document";
 
 export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNode {
-    const documentRef = useRef<HTMLDivElement>(null);
+    const documentRef = useRef<HTMLDivElement | null>(null);
+    /** Same element as documentRef, as state so the search can use it while rendering. */
+    const [documentElement, setDocumentElement] = useState<HTMLDivElement | null>(null);
+    const setDocumentRef = useCallback((element: HTMLDivElement | null) => {
+        documentRef.current = element;
+        setDocumentElement(element);
+    }, []);
     const stylesRef = useRef<HTMLDivElement>(null);
-    const [bodyRef, bodySize] = useElementSize<HTMLDivElement>();
+    const [bodyRef, bodySize, bodyElement] = useElementSize<HTMLDivElement>();
 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -105,6 +112,9 @@ export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNod
     const fitScale = naturalWidth > 0 && bodySize.width > 0 ? Math.min(1, bodySize.width / naturalWidth) : 1;
     const scale = fitScale * zoom;
 
+    const rendered = !loading && !error;
+    useDomSearch(rendered ? documentElement : null, bodyElement, rendered);
+
     return (
         <div className="ufv-viewer ufv-docx-viewer">
             <div className="ufv-viewer-body ufv-viewer-body--stage" ref={bodyRef}>
@@ -116,7 +126,7 @@ export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNod
 
                 <div
                     className="ufv-docx-content"
-                    ref={documentRef}
+                    ref={setDocumentRef}
                     style={{
                         display: error ? "none" : undefined,
                         zoom: scale
