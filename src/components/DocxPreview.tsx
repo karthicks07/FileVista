@@ -3,6 +3,7 @@ import { renderAsync } from "docx-preview";
 import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
 import { useElementSize } from "../utils/useElementSize";
 import { useDomSearch } from "../utils/search";
+import { useZoomScrollAnchor } from "../utils/zoom";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./DocxPreview.css";
 
@@ -111,6 +112,9 @@ export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNod
     // At 100 % pages are shown at their real size, or shrunk to fit the frame.
     const fitScale = naturalWidth > 0 && bodySize.width > 0 ? Math.min(1, bodySize.width / naturalWidth) : 1;
     const scale = fitScale * zoom;
+
+    // Keep the same part of the document in view while zooming.
+    useZoomScrollAnchor(bodyElement, scale);
 
     const rendered = !loading && !error;
     useDomSearch(rendered ? documentElement : null, bodyElement, rendered);

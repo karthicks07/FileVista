@@ -1,4 +1,4 @@
-import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { CSSProperties, KeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 // Use the *legacy* PDF.js build. The default (modern) build calls very new
 // JavaScript APIs such as Uint8Array.prototype.toHex, Uint8Array.fromBase64,
 // Promise.try and Math.sumPrecise without polyfills, so on any browser that
@@ -16,6 +16,8 @@ import {
     version as pdfjsVersion
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
+import { PageNavigation, findPageAtScroll, scrollToElement, useVisiblePages } from "../utils/pageScroll";
+import { useSettledValue, useZoomScrollAnchor } from "../utils/zoom";
 import {
     EMPTY_SEARCH_RESULT,
     MAX_SEARCH_MATCHES,
@@ -40,7 +42,16 @@ GlobalWorkerOptions.workerSrc = workerUrl.toString();
 /** PDF points (1/72 in) to CSS pixels (1/96 in): 100 % = real paper size. */
 const PDF_TO_CSS_UNITS = 96 / 72;
 
+/** A4 portrait in PDF points, used until the real page size is known. */
+const DEFAULT_PAGE_SIZE: PageSize = { width: 595, height: 842 };
+
 type PageTextContent = Awaited<ReturnType<PDFPageProxy["getTextContent"]>>;
+type TextCache = Map<number, Promise<PageTextContent>>;
+
+interface PageSize {
+    width: number;
+    height: number;
+}
 
 /** One search match: the n-th occurrence (`local`) on a page. */
 interface PdfMatch {
@@ -57,12 +68,8 @@ function getPageText(content: PageTextContent): string {
     return content.items.map(item => ("str" in item ? item.str : "")).join("");
 }
 
-/** Text of a page, loaded once and shared by the search and the text layer. */
-function loadTextContent(
-    cache: Map<number, Promise<PageTextContent>>,
-    pdfDocument: PDFDocumentProxy,
-    page: number
-): Promise<PageTextContent> {
+/** Text of a page, loaded once and shared by the search and the text layers. */
+function loadTextContent(cache: TextCache, pdfDocument: PDFDocumentProxy, page: number): Promise<PageTextContent> {
     let content = cache.get(page);
 
     if (!content) {
@@ -73,32 +80,227 @@ function loadTextContent(
     return content;
 }
 
+/** Scale that fits a page to the available width (at most real size), times the zoom. */
+function getPageScale(size: PageSize, availableWidth: number, zoom: number): number {
+    return Math.min(PDF_TO_CSS_UNITS, availableWidth / size.width) * zoom;
+}
+
 const NO_MATCHES: PdfMatch[] = [];
+
+interface PdfPageProps {
+    pdf: PDFDocumentProxy;
+    pageNumber: number;
+    /** Size shown until this page's own size is known. */
+    placeholderSize: PageSize;
+    availableWidth: number;
+    zoom: number;
+    /**
+     * Zoom the page is drawn at. While a zoom gesture runs this lags behind
+     * `zoom`: the drawn page is stretched to the new size at once and redrawn
+     * sharply when the gesture pauses.
+     */
+    drawZoom: number;
+    /** Draw the page; off-screen pages in scroll mode stay empty placeholders. */
+    active: boolean;
+    textCache: TextCache;
+    onElement: (pageNumber: number, element: HTMLDivElement | null) => void;
+    onTextLayer: (pageNumber: number, layer: HTMLDivElement | null) => void;
+    onError: (message: string) => void;
+}
+
+/** One PDF page: a canvas with the drawn page and an invisible text layer on top. */
+function PdfPage(props: PdfPageProps): ReactNode {
+    const { pdf, pageNumber, placeholderSize, availableWidth, zoom, drawZoom, active, textCache } = props;
+    const { onElement, onTextLayer, onError } = props;
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const textLayerRef = useRef<HTMLDivElement>(null);
+    const renderTaskRef = useRef<RenderTask | null>(null);
+    const [size, setSize] = useState<PageSize | null>(null);
+
+    // The page's own size (pages in one PDF can differ).
+    useEffect(() => {
+        let cancelled = false;
+
+        pdf.getPage(pageNumber)
+            .then(page => {
+                if (!cancelled) {
+                    const viewport = page.getViewport({ scale: 1 });
+                    setSize({ width: viewport.width, height: viewport.height });
+                }
+            })
+            .catch(() => undefined);
+
+        return () => {
+            cancelled = true;
+        };
+    }, [pdf, pageNumber]);
+
+    const pageSize = size ?? placeholderSize;
+    const scale = availableWidth > 0 ? getPageScale(pageSize, availableWidth, zoom) : 0;
+    const drawScale = availableWidth > 0 ? getPageScale(pageSize, availableWidth, drawZoom) : 0;
+    const cssWidth = Math.floor(pageSize.width * scale);
+    const cssHeight = Math.floor(pageSize.height * scale);
+
+    const setElement = useCallback(
+        (element: HTMLDivElement | null) => onElement(pageNumber, element),
+        [onElement, pageNumber]
+    );
+
+    // Draw the page at the displayed size (sharp at any zoom), then its text.
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        const layer = textLayerRef.current;
+
+        if (!canvas || !layer || !size || drawScale <= 0) {
+            return;
+        }
+
+        if (!active) {
+            // Free the memory of pages far from the visible area.
+            canvas.width = 0;
+            canvas.height = 0;
+            layer.replaceChildren();
+            onTextLayer(pageNumber, null);
+            return;
+        }
+
+        let cancelled = false;
+
+        const render = async (): Promise<void> => {
+            // PDF.js refuses two concurrent renders on one canvas: wait for
+            // the previous (cancelled) render to settle first.
+            const previous = renderTaskRef.current;
+
+            if (previous) {
+                previous.cancel();
+                await previous.promise.catch(() => undefined);
+            }
+
+            const page = await pdf.getPage(pageNumber);
+
+            if (cancelled) {
+                return;
+            }
+
+            const viewport = page.getViewport({ scale: drawScale });
+            const outputScale = window.devicePixelRatio || 1;
+
+            // Draw off-screen first and copy the result, so the old (stretched)
+            // page stays visible while the sharp one is drawn: no white flash.
+            const buffer = document.createElement("canvas");
+            buffer.width = Math.floor(viewport.width * outputScale);
+            buffer.height = Math.floor(viewport.height * outputScale);
+
+            const task = page.render({
+                canvas: buffer,
+                viewport,
+                transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined
+            });
+
+            renderTaskRef.current = task;
+
+            try {
+                await task.promise;
+            } finally {
+                if (renderTaskRef.current === task) {
+                    renderTaskRef.current = null;
+                }
+            }
+
+            if (cancelled) {
+                return;
+            }
+
+            canvas.width = buffer.width;
+            canvas.height = buffer.height;
+            canvas.getContext("2d")?.drawImage(buffer, 0, 0);
+            buffer.width = 0;
+
+            // Invisible text on top of the canvas, positioned over the drawn
+            // glyphs. Search highlights are painted on it, and it also makes
+            // the page text selectable.
+            const content = await loadTextContent(textCache, pdf, pageNumber);
+
+            if (cancelled) {
+                return;
+            }
+
+            layer.replaceChildren();
+
+            try {
+                await new TextLayer({ textContentSource: content, container: layer, viewport }).render();
+            } catch (reason) {
+                // Text is optional: the page itself is already drawn.
+                console.warn("PDF text layer failed:", reason);
+                return;
+            }
+
+            if (!cancelled) {
+                onTextLayer(pageNumber, layer);
+            }
+        };
+
+        render().catch((reason: unknown) => {
+            const cancelledRender = reason instanceof Error && reason.name === "RenderingCancelledException";
+
+            if (!cancelled && !cancelledRender) {
+                console.error(`PDF page ${pageNumber} rendering failed:`, reason);
+                onError(`The PDF was downloaded, but page ${pageNumber} could not be rendered.`);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+            renderTaskRef.current?.cancel();
+        };
+    }, [pdf, pageNumber, size, drawScale, active, textCache, onTextLayer, onError]);
+
+    useEffect(() => () => onTextLayer(pageNumber, null), [onTextLayer, pageNumber]);
+
+    return (
+        <div
+            ref={setElement}
+            className="ufv-viewer-page ufv-pdf-page"
+            data-page={pageNumber}
+            style={{ width: cssWidth, height: cssHeight }}
+        >
+            <canvas ref={canvasRef} className="ufv-pdf-canvas" style={{ width: cssWidth, height: cssHeight }} />
+            {/* Text positions are relative to the page, and the font size follows
+                this factor, so the text stays aligned while the page is resized. */}
+            <div
+                ref={textLayerRef}
+                className="ufv-pdf-text-layer"
+                style={{ "--total-scale-factor": scale } as CSSProperties}
+            />
+        </div>
+    );
+}
 
 interface PdfPreviewProps {
     url: string;
     fileName: string;
     /** 1 = 100 %. */
     zoom: number;
+    pageNavigation: PageNavigation;
 }
 
-export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
-    const textLayerRef = useRef<HTMLDivElement>(null);
-    const renderTaskRef = useRef<RenderTask | null>(null);
-    const textCacheRef = useRef(new Map<number, Promise<PageTextContent>>());
+export function PdfPreview({ url, fileName, zoom, pageNavigation }: PdfPreviewProps): ReactNode {
+    const scrollMode = pageNavigation === "scroll";
+    // One cache per viewer: the viewer is remounted for every file.
+    const [textCache] = useState<TextCache>(() => new Map());
+    const pageElementsRef = useRef(new Map<number, HTMLDivElement>());
     const [bodyRef, bodySize, bodyElement] = useElementSize<HTMLDivElement>();
 
     const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+    const [firstPageSize, setFirstPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
     const [pageNumber, setPageNumber] = useState(1);
     /** Text typed in the page box; null while the user is not editing it. */
     const [pageDraft, setPageDraft] = useState<string | null>(null);
     const [pageCount, setPageCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [renderedScale, setRenderedScale] = useState(0);
-    /** Page whose text layer is in the DOM; `version` changes on every rebuild. */
-    const [textLayerState, setTextLayerState] = useState({ page: 0, version: 0 });
+    /** Text layers of the pages that are drawn now, by page number. */
+    const [textLayers, setTextLayers] = useState<ReadonlyMap<number, HTMLDivElement>>(new Map());
 
     const { request, report } = useSearchRequest();
     const query = request.query;
@@ -108,6 +310,7 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
     });
     /** The match whose page was last brought into view. */
     const [shownMatch, setShownMatch] = useState<PdfMatch | undefined>(undefined);
+    const scrolledMatchRef = useRef<PdfMatch | undefined>(undefined);
 
     // Download the Mendix file and open it with PDF.js.
     useEffect(() => {
@@ -116,13 +319,6 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
         const controller = new AbortController();
 
         const loadPdf = async (): Promise<void> => {
-            setLoading(true);
-            setError("");
-            setPdf(null);
-            textCacheRef.current = new Map();
-            setPageNumber(1);
-            setPageCount(0);
-
             try {
                 const buffer = await fetchFileBuffer(url, controller.signal, {
                     accept: "application/pdf"
@@ -141,11 +337,14 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
 
                 loadingTask = getDocument({ data });
                 const pdfDocument = await loadingTask.promise;
+                const firstPage = await pdfDocument.getPage(1);
 
                 if (cancelled) {
                     return;
                 }
 
+                const viewport = firstPage.getViewport({ scale: 1 });
+                setFirstPageSize({ width: viewport.width, height: viewport.height });
                 setPdf(pdfDocument);
                 setPageCount(pdfDocument.numPages);
                 setLoading(false);
@@ -167,129 +366,54 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
         };
     }, [url]);
 
-    // Render the current page. Zoom is applied by re-rendering at a higher
-    // resolution, so the page stays sharp and scrolls inside the viewer.
     const availableWidth = bodySize.width;
 
-    useEffect(() => {
-        const canvas = canvasRef.current;
+    // Scroll mode: only pages near the visible area are drawn.
+    const { visiblePages, observe } = useVisiblePages(scrollMode ? bodyElement : null);
 
-        if (!pdf || !canvas || availableWidth <= 0) {
-            return;
-        }
-
-        let cancelled = false;
-
-        const renderPage = async (): Promise<void> => {
-            // PDF.js refuses two concurrent renders on one canvas: wait for
-            // the previous (cancelled) render to settle first.
-            const previous = renderTaskRef.current;
-
-            if (previous) {
-                previous.cancel();
-                await previous.promise.catch(() => undefined);
+    const handlePageElement = useCallback(
+        (page: number, element: HTMLDivElement | null) => {
+            if (element) {
+                pageElementsRef.current.set(page, element);
+            } else {
+                pageElementsRef.current.delete(page);
             }
 
-            if (cancelled) {
-                return;
+            observe(page, element);
+        },
+        [observe]
+    );
+
+    const handleTextLayer = useCallback((page: number, layer: HTMLDivElement | null) => {
+        setTextLayers(current => {
+            if ((current.get(page) ?? null) === layer) {
+                return current;
             }
 
-            const page = await pdf.getPage(pageNumber);
+            const next = new Map(current);
 
-            if (cancelled) {
-                return;
+            if (layer) {
+                next.set(page, layer);
+            } else {
+                next.delete(page);
             }
 
-            const unscaled = page.getViewport({ scale: 1 });
-            const fitScale = Math.min(PDF_TO_CSS_UNITS, availableWidth / unscaled.width);
-            const scale = fitScale * zoom;
-            const viewport = page.getViewport({ scale });
-            const outputScale = window.devicePixelRatio || 1;
-            const context = canvas.getContext("2d");
-
-            if (!context) {
-                throw new Error("Unable to create a canvas context.");
-            }
-
-            canvas.width = Math.floor(viewport.width * outputScale);
-            canvas.height = Math.floor(viewport.height * outputScale);
-            canvas.style.width = `${Math.floor(viewport.width)}px`;
-            canvas.style.height = `${Math.floor(viewport.height)}px`;
-
-            const task = page.render({
-                canvas,
-                viewport,
-                transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined
-            });
-
-            renderTaskRef.current = task;
-
-            try {
-                await task.promise;
-
-                if (!cancelled) {
-                    setRenderedScale(scale / PDF_TO_CSS_UNITS);
-                }
-            } finally {
-                if (renderTaskRef.current === task) {
-                    renderTaskRef.current = null;
-                }
-            }
-
-            await renderTextLayer(viewport, scale);
-        };
-
-        // Invisible text on top of the canvas, positioned over the drawn
-        // glyphs. Search highlights are painted on it, and it also makes the
-        // page text selectable.
-        const renderTextLayer = async (
-            viewport: ReturnType<PDFPageProxy["getViewport"]>,
-            scale: number
-        ): Promise<void> => {
-            const layer = textLayerRef.current;
-
-            if (!layer || cancelled) {
-                return;
-            }
-
-            const content = await loadTextContent(textCacheRef.current, pdf, pageNumber);
-
-            if (cancelled) {
-                return;
-            }
-
-            layer.replaceChildren();
-            layer.style.setProperty("--total-scale-factor", String(scale));
-
-            const textLayer = new TextLayer({ textContentSource: content, container: layer, viewport });
-
-            try {
-                await textLayer.render();
-            } catch (reason) {
-                // Text is optional: the page itself is already drawn.
-                console.warn("PDF text layer failed:", reason);
-                return;
-            }
-
-            if (!cancelled) {
-                setTextLayerState(current => ({ page: pageNumber, version: current.version + 1 }));
-            }
-        };
-
-        renderPage().catch((reason: unknown) => {
-            const cancelledRender = reason instanceof Error && reason.name === "RenderingCancelledException";
-
-            if (!cancelled && !cancelledRender) {
-                console.error("PDF rendering failed:", reason);
-                setError("The PDF was downloaded, but this page could not be rendered.");
-            }
+            return next;
         });
+    }, []);
 
-        return () => {
-            cancelled = true;
-            renderTaskRef.current?.cancel();
-        };
-    }, [pdf, pageNumber, zoom, availableWidth]);
+    const handleRenderError = useCallback((message: string) => setError(message), []);
+
+    const scrollToPage = useCallback(
+        (page: number): void => {
+            const element = pageElementsRef.current.get(page);
+
+            if (element && bodyElement) {
+                scrollToElement(bodyElement, element);
+            }
+        },
+        [bodyElement]
+    );
 
     const goToPage = (target: number): void => {
         if (!pageCount) {
@@ -298,12 +422,31 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
 
         const next = Math.min(pageCount, Math.max(1, Math.round(target)));
         setPageDraft(null);
+        setPageNumber(next);
 
-        if (next !== pageNumber) {
-            setPageNumber(next);
+        if (scrollMode) {
+            scrollToPage(next);
+        } else if (next !== pageNumber) {
             bodyElement?.scrollTo({ top: 0, left: 0 });
         }
     };
+
+    // Scroll mode: the page box follows the page at the top of the view.
+    const handleScroll = (): void => {
+        if (scrollMode && bodyElement) {
+            const page = findPageAtScroll(bodyElement, pageElementsRef.current);
+
+            if (page && page !== pageNumber) {
+                setPageNumber(page);
+                setPageDraft(null);
+            }
+        }
+    };
+
+    // Pages are resized at once on every zoom step and redrawn sharply once
+    // the zoom stops changing; the same part of the document stays in view.
+    const drawZoom = useSettledValue(zoom);
+    useZoomScrollAnchor(bodyElement, zoom);
 
     // Search: count the matches on every page of the document. Results are
     // stored with their query; until they arrive the search is "searching".
@@ -318,7 +461,7 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
             const found: PdfMatch[] = [];
 
             for (let page = 1; page <= pdf.numPages && found.length <= MAX_SEARCH_MATCHES; page++) {
-                const content = await loadTextContent(textCacheRef.current, pdf, page);
+                const content = await loadTextContent(textCache, pdf, page);
 
                 if (cancelled) {
                     break;
@@ -349,7 +492,7 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
         return () => {
             cancelled = true;
         };
-    }, [pdf, query]);
+    }, [pdf, query, textCache]);
 
     const searching = Boolean(query) && searchState.query !== query;
     const allMatches = searching || !query ? NO_MATCHES : searchState.matches;
@@ -366,35 +509,56 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
         );
     }, [query, matchCount, currentMatch, matchIndex, searching, capped, report]);
 
-    // Show the page that holds the current match (adjusted while rendering,
-    // like the cursor itself, so the page and the match change together).
+    // Buttons mode: show the page that holds the current match (adjusted while
+    // rendering, like the cursor itself, so the page and match change together).
     if (currentMatch !== shownMatch) {
         setShownMatch(currentMatch);
 
-        if (currentMatch && currentMatch.page !== pageNumber) {
+        if (currentMatch && !scrollMode && currentMatch.page !== pageNumber) {
             setPageDraft(null);
             setPageNumber(currentMatch.page);
         }
     }
 
-    // Highlight the matches on the page on screen.
+    // Scroll mode: bring the page of a new match into view; once its text
+    // layer is drawn, the highlight effect scrolls to the match itself.
     useEffect(() => {
-        const layer = textLayerRef.current;
+        if (scrollMode && currentMatch && !textLayers.has(currentMatch.page)) {
+            scrollToPage(currentMatch.page);
+        }
+        // Only a new match moves the view, not pages drawn while scrolling.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentMatch, scrollMode]);
 
-        if (!layer || !query || textLayerState.page !== pageNumber) {
+    // Highlight the matches on every drawn page.
+    useEffect(() => {
+        if (!query) {
             return;
         }
 
-        const ranges = findDomMatches(layer, query);
-        const current = currentMatch?.page === pageNumber ? ranges[currentMatch.local] : undefined;
+        const ranges: Range[] = [];
+        let current: Range | undefined;
+
+        textLayers.forEach((layer, page) => {
+            const pageRanges = findDomMatches(layer, query);
+
+            if (currentMatch?.page === page) {
+                current = pageRanges[currentMatch.local];
+            }
+
+            ranges.push(...pageRanges);
+        });
+
         const clear = paintMatches(ranges, current);
 
-        if (current && bodyElement) {
+        // Scroll to a match once, not again whenever another page is drawn.
+        if (current && bodyElement && scrolledMatchRef.current !== currentMatch) {
+            scrolledMatchRef.current = currentMatch;
             scrollRangeIntoView(current, bodyElement);
         }
 
         return clear;
-    }, [query, currentMatch, pageNumber, textLayerState, bodyElement]);
+    }, [query, currentMatch, textLayers, bodyElement]);
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         if (event.target !== event.currentTarget) {
@@ -411,10 +575,17 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
     };
 
     const ready = !loading && !error && pdf !== null;
+    const shownPages = !pdf
+        ? []
+        : scrollMode
+        ? Array.from({ length: pageCount }, (_, index) => index + 1)
+        : [pageNumber];
+    const displayScale = availableWidth > 0 ? getPageScale(firstPageSize, availableWidth, zoom) / PDF_TO_CSS_UNITS : 0;
 
     return (
         <div className="ufv-viewer ufv-pdf-viewer">
-            {ready && (
+            {/* Scroll mode needs no page buttons: the footer shows the page. */}
+            {ready && !scrollMode && (
                 <div className="ufv-viewer-bar">
                     <div className="ufv-viewer-bar-group ufv-viewer-bar-group--center">
                         <button
@@ -466,10 +637,15 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
             )}
 
             <div
-                className="ufv-viewer-body ufv-viewer-body--stage ufv-viewer-body--center"
+                className={
+                    scrollMode
+                        ? "ufv-viewer-body ufv-viewer-body--stage"
+                        : "ufv-viewer-body ufv-viewer-body--stage ufv-viewer-body--center"
+                }
                 ref={bodyRef}
                 tabIndex={ready ? 0 : -1}
                 onKeyDown={handleKeyDown}
+                onScroll={handleScroll}
                 aria-label={ready ? `${fileName}, page ${pageNumber} of ${pageCount}` : undefined}
             >
                 {loading && <ViewerStatus message={`Loading ${fileName}...`} />}
@@ -477,20 +653,45 @@ export function PdfPreview({ url, fileName, zoom }: PdfPreviewProps): ReactNode 
                 {error ? (
                     <ViewerError title="PDF preview error" message={error} />
                 ) : (
-                    <div
-                        className="ufv-viewer-center-item ufv-viewer-page ufv-pdf-page"
-                        style={{ visibility: ready ? "visible" : "hidden" }}
-                    >
-                        <canvas ref={canvasRef} className="ufv-pdf-canvas" />
-                        <div ref={textLayerRef} className="ufv-pdf-text-layer" />
-                    </div>
+                    pdf && (
+                        <div
+                            className={
+                                scrollMode
+                                    ? "ufv-pdf-pages"
+                                    : "ufv-viewer-center-item ufv-pdf-pages ufv-pdf-pages--single"
+                            }
+                        >
+                            {shownPages.map(page => (
+                                <PdfPage
+                                    key={page}
+                                    pdf={pdf}
+                                    pageNumber={page}
+                                    placeholderSize={firstPageSize}
+                                    availableWidth={availableWidth}
+                                    zoom={zoom}
+                                    drawZoom={drawZoom}
+                                    active={!scrollMode || visiblePages.has(page)}
+                                    textCache={textCache}
+                                    onElement={handlePageElement}
+                                    onTextLayer={handleTextLayer}
+                                    onError={handleRenderError}
+                                />
+                            ))}
+                        </div>
+                    )
                 )}
             </div>
 
             {ready && (
                 <div className="ufv-viewer-footer">
-                    <span>{pageCount === 1 ? "1 page" : `${pageCount} pages`}</span>
-                    <span>{renderedScale ? `${Math.round(renderedScale * 100)}% of actual size` : ""}</span>
+                    <span>
+                        {scrollMode && pageCount > 1
+                            ? `Page ${pageNumber} of ${pageCount}`
+                            : pageCount === 1
+                            ? "1 page"
+                            : `${pageCount} pages`}
+                    </span>
+                    <span>{displayScale ? `${Math.round(displayScale * 100)}% of actual size` : ""}</span>
                 </div>
             )}
         </div>

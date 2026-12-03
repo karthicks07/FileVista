@@ -3,6 +3,22 @@
     max-width: none;
 }
 
+/* Scroll mode: slides stacked in a column, centered while narrower than the
+   viewer; zoomed wider, the viewer scrolls sideways without clipping. */
+.ufv-presentation-slides {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    width: max-content;
+    min-width: 100%;
+}
+
+.ufv-presentation-slides > .ufv-presentation-canvas {
+    display: block;
+    flex-shrink: 0;
+}
+
 .ufv-presentation-count {
     min-width: 110px;
     text-align: center;

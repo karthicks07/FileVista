@@ -24,6 +24,16 @@
                 <returnType type="String" />
             </property>
         </propertyGroup>
+        <propertyGroup caption="Navigation">
+            <property key="pageNavigation" type="enumeration" defaultValue="scroll">
+                <caption>Page navigation</caption>
+                <description>How users move between the pages of a PDF or the slides of a presentation. "Scroll" shows all pages one below the other; "Buttons" shows one page at a time with previous/next buttons.</description>
+                <enumerationValues>
+                    <enumerationValue key="scroll">Scroll</enumerationValue>
+                    <enumerationValue key="buttons">Buttons</enumerationValue>
+                </enumerationValues>
+            </property>
+        </propertyGroup>
         <propertyGroup caption="Dimensions">
             <property key="heightUnit" type="enumeration" defaultValue="pixels">
                 <caption>Height unit</caption>

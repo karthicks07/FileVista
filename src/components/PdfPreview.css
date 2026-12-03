@@ -1,18 +1,32 @@
-/* The page (canvas + text layer) is sized in pixels by PdfPreview.tsx; it
-   must not be shrunk by CSS, otherwise zooming has no visible effect. */
+/* Pages are stacked in a column, centered while narrower than the viewer.
+   When zoomed wider, the column grows and the viewer scrolls sideways
+   (min-width + max-content: no clipping on the left edge). */
+.ufv-pdf-pages {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    width: max-content;
+    min-width: 100%;
+}
+
+/* Buttons mode: one page, at the top, centered horizontally. */
+.ufv-pdf-viewer .ufv-viewer-body--center > .ufv-pdf-pages--single {
+    min-width: 0;
+    margin: 0 auto auto;
+}
+
+/* Page size is set in pixels by PdfPreview.tsx; it must not be shrunk by
+   CSS, otherwise zooming has no visible effect. */
 .ufv-pdf-page {
     position: relative;
+    flex-shrink: 0;
     max-width: none;
 }
 
 .ufv-pdf-canvas {
     display: block;
     max-width: none;
-}
-
-/* Pages start at the top; they are centered horizontally only. */
-.ufv-pdf-viewer .ufv-viewer-body--center > .ufv-pdf-page {
-    margin: 0 auto auto;
 }
 
 /*

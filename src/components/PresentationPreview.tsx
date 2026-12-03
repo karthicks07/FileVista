@@ -2,6 +2,8 @@ import { KeyboardEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { PPTXViewer } from "pptxviewjs";
 import * as XLSX from "xlsx";
 import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
+import { PageNavigation, findPageAtScroll, scrollToElement, useVisiblePages } from "../utils/pageScroll";
+import { useSettledValue, useZoomScrollAnchor } from "../utils/zoom";
 import {
     EMPTY_SEARCH_RESULT,
     MAX_SEARCH_MATCHES,
@@ -18,6 +20,7 @@ interface PresentationPreviewProps {
     fileName: string;
     /** 1 = 100 %. */
     zoom: number;
+    pageNavigation: PageNavigation;
 }
 
 /** Slides are drawn on a 16:9 canvas; other ratios are letterboxed. */
@@ -91,11 +94,17 @@ function readSlideTexts(buffer: ArrayBuffer): string[] {
     });
 }
 
-export function PresentationPreview({ url, fileName, zoom }: PresentationPreviewProps): ReactNode {
+export function PresentationPreview({ url, fileName, zoom, pageNavigation }: PresentationPreviewProps): ReactNode {
+    const scrollMode = pageNavigation === "scroll";
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewerRef = useRef<PPTXViewer | null>(null);
     const queueRef = useRef<Promise<void>>(Promise.resolve());
-    const [bodyRef, bodySize] = useElementSize<HTMLDivElement>();
+    /** Scroll mode: one canvas per slide, by slide index. */
+    const slideElementsRef = useRef(new Map<number, HTMLElement>());
+    const slideCanvasesRef = useRef(new Map<number, HTMLCanvasElement>());
+    /** Scroll mode: the width each slide canvas was last drawn at. */
+    const drawnWidthsRef = useRef(new Map<number, number>());
+    const [bodyRef, bodySize, bodyElement] = useElementSize<HTMLDivElement>();
 
     const [ready, setReady] = useState(false);
     const [loading, setLoading] = useState(true);
@@ -203,31 +212,122 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
         };
     }, [url]);
 
-    // 100 % = slide fitted inside the viewer; zoom enlarges it from there.
-    const fitWidth = Math.max(0, Math.min(MAX_FIT_WIDTH, bodySize.width, bodySize.height * SLIDE_ASPECT_RATIO));
+    // 100 % = slide fitted inside the viewer (scroll mode: fitted to the
+    // width, as slides follow each other); zoom enlarges it from there.
+    const fitWidth = Math.max(
+        0,
+        scrollMode
+            ? Math.min(MAX_FIT_WIDTH, bodySize.width)
+            : Math.min(MAX_FIT_WIDTH, bodySize.width, bodySize.height * SLIDE_ASPECT_RATIO)
+    );
     const displayWidth = Math.round(fitWidth * zoom);
     const displayHeight = Math.round(displayWidth / SLIDE_ASPECT_RATIO);
+
+    // Slides are resized at once on every zoom step (CSS size) and redrawn
+    // sharply once the size stops changing; the same part stays in view.
+    const drawWidth = useSettledValue(displayWidth);
+    useZoomScrollAnchor(bodyElement, displayWidth);
 
     // Re-render at the displayed size (sharp at any zoom level). PPTXViewer
     // reads the canvas' CSS pixel size to pick its drawing resolution.
     useEffect(() => {
-        if (!ready || displayWidth <= 0) {
+        if (!ready || scrollMode || drawWidth <= 0) {
             return;
         }
 
+        enqueue(async (viewer, canvas) => {
+            await viewer.render(canvas, { scale: 1, quality: "high" });
+        });
+    }, [ready, scrollMode, drawWidth, enqueue]);
+
+    // Scroll mode: draw the slides on or near the screen, each on its own
+    // canvas, and free the canvases of slides far away.
+    const { visiblePages: visibleSlides, observe } = useVisiblePages(scrollMode && ready ? bodyElement : null);
+
+    const handleSlideElement = useCallback(
+        (index: number, element: HTMLElement | null) => {
+            if (element) {
+                slideElementsRef.current.set(index, element);
+            } else {
+                slideElementsRef.current.delete(index);
+            }
+
+            observe(index, element);
+        },
+        [observe]
+    );
+
+    const handleSlideCanvas = useCallback((index: number, canvas: HTMLCanvasElement | null) => {
+        if (canvas) {
+            slideCanvasesRef.current.set(index, canvas);
+        } else {
+            slideCanvasesRef.current.delete(index);
+            drawnWidthsRef.current.delete(index);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!ready || !scrollMode || drawWidth <= 0) {
+            return;
+        }
+
+        const drawn = drawnWidthsRef.current;
+
+        slideCanvasesRef.current.forEach((canvas, index) => {
+            if (!visibleSlides.has(index) && drawn.has(index)) {
+                canvas.width = 0;
+                canvas.height = 0;
+                drawn.delete(index);
+            }
+        });
+
         const timeoutId = setTimeout(() => {
-            enqueue(async (viewer, canvas) => {
-                canvas.style.width = `${displayWidth}px`;
-                canvas.style.height = `${displayHeight}px`;
-                await viewer.render(canvas, { scale: 1, quality: "high" });
-            });
+            Array.from(visibleSlides)
+                .sort((a, b) => a - b)
+                .forEach(index => {
+                    if (drawn.get(index) === drawWidth) {
+                        return;
+                    }
+
+                    drawn.set(index, drawWidth);
+                    enqueue(async viewer => {
+                        const canvas = slideCanvasesRef.current.get(index);
+
+                        if (canvas) {
+                            await viewer.renderSlide(index, canvas, { scale: 1, quality: "high" });
+                        }
+                    });
+                });
         }, 60);
 
         return () => clearTimeout(timeoutId);
-    }, [ready, displayWidth, displayHeight, enqueue]);
+    }, [ready, scrollMode, visibleSlides, drawWidth, enqueue]);
+
+    // Scroll mode: the slide counter follows the slide at the top of the view.
+    const handleScroll = (): void => {
+        if (scrollMode && bodyElement) {
+            const index = findPageAtScroll(bodyElement, slideElementsRef.current);
+
+            if (index !== null && index !== currentSlide) {
+                setCurrentSlide(index);
+            }
+        }
+    };
 
     const goToSlide = (index: number): void => {
         if (!ready || index < 0 || index >= slideCount) {
+            return;
+        }
+
+        if (scrollMode) {
+            const element = slideElementsRef.current.get(index);
+
+            setCurrentSlide(index);
+
+            if (element && bodyElement) {
+                scrollToElement(bodyElement, element);
+            }
+
             return;
         }
 
@@ -271,7 +371,13 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
     }, [query, matchCount, currentMatch, matchIndex, capped, report]);
 
     useEffect(() => {
-        if (currentMatch && ready) {
+        if (currentMatch && ready && scrollMode) {
+            const element = slideElementsRef.current.get(currentMatch.slide);
+
+            if (element && bodyElement) {
+                scrollToElement(bodyElement, element);
+            }
+        } else if (currentMatch && ready) {
             enqueue(async (viewer, canvas) => {
                 if (viewer.getCurrentSlideIndex() !== currentMatch.slide) {
                     await viewer.goToSlide(currentMatch.slide, canvas);
@@ -279,7 +385,9 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
                 }
             });
         }
-    }, [currentMatch, ready, enqueue]);
+        // A new match moves the view; a resize alone does not.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentMatch, ready, scrollMode, enqueue]);
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         if (event.target !== event.currentTarget) {
@@ -297,7 +405,8 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
 
     return (
         <div className="ufv-viewer ufv-presentation-viewer">
-            {ready && (
+            {/* Scroll mode needs no slide buttons: the footer shows the slide. */}
+            {ready && !scrollMode && (
                 <div className="ufv-viewer-bar">
                     <div className="ufv-viewer-bar-group ufv-viewer-bar-group--center">
                         <button
@@ -334,10 +443,15 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
             )}
 
             <div
-                className="ufv-viewer-body ufv-viewer-body--stage ufv-viewer-body--center"
+                className={
+                    scrollMode
+                        ? "ufv-viewer-body ufv-viewer-body--stage"
+                        : "ufv-viewer-body ufv-viewer-body--stage ufv-viewer-body--center"
+                }
                 ref={bodyRef}
                 tabIndex={ready ? 0 : -1}
                 onKeyDown={handleKeyDown}
+                onScroll={handleScroll}
                 aria-label={ready ? `${fileName}, slide ${currentSlide + 1} of ${slideCount}` : undefined}
             >
                 {loading && <ViewerStatus message={`Loading ${fileName}...`} />}
@@ -345,20 +459,79 @@ export function PresentationPreview({ url, fileName, zoom }: PresentationPreview
                 {error ? (
                     <ViewerError title="Presentation preview error" message={error} />
                 ) : (
-                    <canvas
-                        ref={canvasRef}
-                        className="ufv-viewer-center-item ufv-viewer-page ufv-presentation-canvas"
-                        style={{ visibility: ready ? "visible" : "hidden" }}
-                    />
+                    <>
+                        {/* The viewer's own canvas: shown in buttons mode; in
+                            scroll mode it stays hidden and slides get their own. */}
+                        <canvas
+                            ref={canvasRef}
+                            className="ufv-viewer-center-item ufv-viewer-page ufv-presentation-canvas"
+                            style={{
+                                visibility: ready ? "visible" : "hidden",
+                                display: scrollMode ? "none" : undefined,
+                                width: displayWidth || undefined,
+                                height: displayHeight || undefined
+                            }}
+                        />
+
+                        {scrollMode && ready && (
+                            <div className="ufv-presentation-slides">
+                                {Array.from({ length: slideCount }, (_, index) => (
+                                    <SlideCanvas
+                                        key={index}
+                                        index={index}
+                                        width={displayWidth}
+                                        height={displayHeight}
+                                        onElement={handleSlideElement}
+                                        onCanvas={handleSlideCanvas}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                    </>
                 )}
             </div>
 
             {ready && (
                 <div className="ufv-viewer-footer">
-                    <span>{slideCount === 1 ? "1 slide" : `${slideCount} slides`}</span>
+                    <span>
+                        {scrollMode && slideCount > 1
+                            ? `Slide ${currentSlide + 1} of ${slideCount}`
+                            : slideCount === 1
+                            ? "1 slide"
+                            : `${slideCount} slides`}
+                    </span>
                     <span>{Math.round(zoom * 100)}% of fitted size</span>
                 </div>
             )}
         </div>
+    );
+}
+
+interface SlideCanvasProps {
+    index: number;
+    width: number;
+    height: number;
+    onElement: (index: number, element: HTMLElement | null) => void;
+    onCanvas: (index: number, canvas: HTMLCanvasElement | null) => void;
+}
+
+/** Scroll mode: one slide. Its canvas is drawn by PresentationPreview when it comes into view. */
+function SlideCanvas({ index, width, height, onElement, onCanvas }: SlideCanvasProps): ReactNode {
+    const setCanvas = useCallback(
+        (canvas: HTMLCanvasElement | null) => {
+            onElement(index, canvas);
+            onCanvas(index, canvas);
+        },
+        [index, onElement, onCanvas]
+    );
+
+    return (
+        <canvas
+            ref={setCanvas}
+            className="ufv-viewer-page ufv-presentation-canvas"
+            data-slide={index + 1}
+            aria-label={`Slide ${index + 1}`}
+            style={{ width, height }}
+        />
     );
 }

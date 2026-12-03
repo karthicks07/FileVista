@@ -2,6 +2,23 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
+## [1.2.4] - 2026-12-03
+
+### Added
+
+- **Page navigation setting** (new *Navigation* tab): choose how users move through the pages of a PDF or the slides of a presentation.
+  - **Scroll** (default): all pages or slides are shown one below the other in a single scroll area. The footer shows the current page ("Page 4 of 12" or "Slide 2 of 4"), and Page Up/Page Down and the arrow keys jump between pages. Only pages on or near the screen are drawn, so long documents stay fast.
+  - **Buttons**: one page or slide at a time, with Previous/Next buttons and a page number box, as in earlier versions.
+  - Widgets that are already placed in a page switch to **Scroll**. Set the property to **Buttons** to keep the previous behaviour.
+- **Keyboard zoom**: while the widget has focus or is in fullscreen, Ctrl and +, − or 0 (Cmd on macOS, main keyboard or number pad) zoom the document in, out or back to 100%, and the zoom value in the toolbar updates. Before, these keys zoomed the whole browser page.
+- **Mouse and touchpad zoom**: Ctrl + mouse wheel or a touchpad pinch over the widget zooms the document instead of the browser page.
+
+### Changed
+
+- **Smooth zooming**: zooming no longer redraws every page at each step. Pages are resized immediately while you zoom and redrawn sharply once you stop, without a white flash. A pinch follows your fingers smoothly, and one mouse-wheel notch is about one zoom step.
+- **Your place stays in view while zooming**: the part of the document in the middle of the viewer stays there, and the top of the document stays at the top. This applies to PDFs, presentations, Word documents and images.
+- **Search in scroll mode**: search scrolls to the page that contains the match and highlights matches on every page that is on screen.
+
 ## [1.2.3] - 2026-12-02
 
 ### Added

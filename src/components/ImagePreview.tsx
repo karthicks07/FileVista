@@ -1,5 +1,6 @@
 import { ReactNode, useState } from "react";
 import { useElementSize } from "../utils/useElementSize";
+import { useZoomScrollAnchor } from "../utils/zoom";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./ImagePreview.css";
 
@@ -16,10 +17,13 @@ interface NaturalSize {
 }
 
 export function ImagePreview({ url, fileName, zoom }: ImagePreviewProps): ReactNode {
-    const [bodyRef, bodySize] = useElementSize<HTMLDivElement>();
+    const [bodyRef, bodySize, bodyElement] = useElementSize<HTMLDivElement>();
     const [rotation, setRotation] = useState(0);
     const [natural, setNatural] = useState<NaturalSize | null>(null);
     const [error, setError] = useState(false);
+
+    // Keep the same part of the image in view while zooming.
+    useZoomScrollAnchor(bodyElement, zoom);
 
     const rotateLeft = (): void => setRotation(current => (current + 270) % 360);
     const rotateRight = (): void => setRotation(current => (current + 90) % 360);

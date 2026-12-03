@@ -11,6 +11,7 @@ import { PresentationPreview } from "./components/PresentationPreview";
 import { TextCodePreview } from "./components/TextCodePreview";
 import { ViewerMessage, ViewerStatus } from "./components/ViewerShell";
 import { SearchBar } from "./components/SearchBar";
+import { PageNavigation } from "./utils/pageScroll";
 import { EMPTY_SEARCH_RESULT, SearchContext, SearchContextValue, SearchRequest, SearchResult } from "./utils/search";
 import "./ui/FileVista.css";
 
@@ -38,6 +39,34 @@ interface FileVistaState {
     /** What the viewer searches for: the typed text, applied after a short pause. */
     searchRequest: SearchRequest;
     searchResult: SearchResult;
+}
+
+/** Zoom change per wheel pixel: one mouse-wheel notch is about one zoom step. */
+const WHEEL_ZOOM_SPEED = 0.005;
+/** Largest wheel movement counted per event, so a fast wheel cannot jump. */
+const WHEEL_MAX_DELTA = 40;
+/** A wheel or pinch gesture ends after this pause (ms). */
+const WHEEL_GESTURE_END = 250;
+
+/** Ctrl/Cmd + "+", "-" or "0" (main keyboard or numeric keypad), as a zoom action. */
+function getZoomShortcut(event: KeyboardEvent): "in" | "out" | "reset" | null {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+        return null;
+    }
+
+    if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
+        return "in";
+    }
+
+    if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") {
+        return "out";
+    }
+
+    if (event.key === "0" || event.code === "Numpad0") {
+        return "reset";
+    }
+
+    return null;
 }
 
 /** Pause after typing before the viewer starts searching (ms). */
@@ -158,6 +187,12 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     private searchInputRef = createRef<HTMLInputElement>();
     private searchTimer: ReturnType<typeof setTimeout> | undefined;
     private searchContext: SearchContextValue;
+    /** Exact zoom during a wheel/pinch gesture (the state holds whole percents). */
+    private wheelZoom: number | null = null;
+    /** Zoom to apply on the next animation frame. */
+    private pendingWheelZoom: number | null = null;
+    private wheelFrame = 0;
+    private wheelEndTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(props: FileVistaContainerProps) {
         super(props);
@@ -177,6 +212,8 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     componentDidMount(): void {
         document.addEventListener("fullscreenchange", this.handleFullscreenChange);
         document.addEventListener("keydown", this.handleDocumentKeyDown, true);
+        // Not passive: Ctrl+wheel must be able to stop the browser's page zoom.
+        this.viewerRef.current?.addEventListener("wheel", this.handleWheel, { passive: false });
     }
 
     componentDidUpdate(previousProps: FileVistaContainerProps): void {
@@ -197,14 +234,21 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     componentWillUnmount(): void {
         document.removeEventListener("fullscreenchange", this.handleFullscreenChange);
         document.removeEventListener("keydown", this.handleDocumentKeyDown, true);
+        this.viewerRef.current?.removeEventListener("wheel", this.handleWheel);
+        cancelAnimationFrame(this.wheelFrame);
+        clearTimeout(this.wheelEndTimer);
         clearTimeout(this.searchTimer);
     }
 
     /**
-     * Ctrl+F (Cmd+F on macOS) opens the widget's own search while the widget
-     * has focus or is fullscreen: the browser's find bar cannot see text drawn
-     * on a canvas (PDF pages, slides). For other file types, or when focus is
-     * elsewhere on the page, the browser's own Ctrl+F is left alone.
+     * Keyboard shortcuts while the widget has focus or is fullscreen. For
+     * file types without the feature, or when focus is elsewhere on the page,
+     * the browser keeps its own shortcut.
+     *
+     * - Ctrl+F (Cmd+F on macOS) opens the widget's own search: the browser's
+     *   find bar cannot see text drawn on a canvas (PDF pages, slides).
+     * - Ctrl + "+" / "-" / "0" zoom the document and update the zoom value,
+     *   instead of zooming the whole browser page.
      */
     private handleDocumentKeyDown = (event: KeyboardEvent): void => {
         const container = this.viewerRef.current;
@@ -221,12 +265,66 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
 
         const isFind = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f";
 
-        if (isFind && this.isSearchable()) {
+        const zoomKey = getZoomShortcut(event);
+
+        if (zoomKey && this.isZoomable()) {
+            event.preventDefault();
+
+            if (zoomKey === "in") {
+                this.handleZoomIn();
+            } else if (zoomKey === "out") {
+                this.handleZoomOut();
+            } else {
+                this.handleZoomReset();
+            }
+        } else if (isFind && this.isSearchable()) {
             event.preventDefault();
             this.openSearch();
         } else if (event.key === "F3" && this.state.searchOpen) {
             event.preventDefault();
             this.moveSearch(event.shiftKey ? -1 : 1);
+        }
+    };
+
+    /**
+     * Ctrl+wheel and trackpad pinch over the widget zoom the document, not the
+     * page. The zoom follows the gesture continuously (a pinch sends many small
+     * events, a mouse wheel few large ones) and is applied at most once per
+     * frame; the viewers redraw sharply once the gesture pauses.
+     */
+    private handleWheel = (event: WheelEvent): void => {
+        if (!(event.ctrlKey || event.metaKey) || !this.isZoomable()) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1);
+        const delta = Math.max(-WHEEL_MAX_DELTA, Math.min(WHEEL_MAX_DELTA, pixels));
+        const base = this.wheelZoom ?? this.state.zoom;
+
+        const target = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, base * Math.exp(-delta * WHEEL_ZOOM_SPEED)));
+
+        this.wheelZoom = target;
+        this.pendingWheelZoom = target;
+
+        clearTimeout(this.wheelEndTimer);
+        this.wheelEndTimer = setTimeout(() => {
+            this.wheelZoom = null;
+        }, WHEEL_GESTURE_END);
+
+        if (!this.wheelFrame) {
+            this.wheelFrame = requestAnimationFrame(() => {
+                this.wheelFrame = 0;
+
+                const pending = this.pendingWheelZoom;
+                this.pendingWheelZoom = null;
+
+                if (pending !== null) {
+                    const zoom = Math.round(pending);
+                    this.setState(current => (current.zoom === zoom ? null : { zoom }));
+                }
+            });
         }
     };
 
@@ -331,18 +429,21 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     };
 
     private handleZoomIn = (): void => {
+        this.wheelZoom = null;
         this.setState(current => ({
             zoom: ZOOM_LEVELS.find(level => level > current.zoom) ?? MAX_ZOOM
         }));
     };
 
     private handleZoomOut = (): void => {
+        this.wheelZoom = null;
         this.setState(current => ({
             zoom: [...ZOOM_LEVELS].reverse().find(level => level < current.zoom) ?? MIN_ZOOM
         }));
     };
 
     private handleZoomReset = (): void => {
+        this.wheelZoom = null;
         this.setState({ zoom: 100 });
     };
 
@@ -396,6 +497,11 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
             SUPPORTED_EXTENSIONS.has(this.getFileExtension()) &&
             ZOOMABLE_CATEGORIES.has(this.getFileCategory())
         );
+    }
+
+    /** "Scroll" unless the widget is set to "Buttons" (also when the property has no value yet). */
+    private getPageNavigation(): PageNavigation {
+        return this.props.pageNavigation === "buttons" ? "buttons" : "scroll";
     }
 
     private isSearchable(): boolean {
@@ -459,7 +565,14 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
 
         switch (category) {
             case "pdf":
-                return <PdfPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
+                return (
+                    <PdfPreview
+                        url={fileUrl}
+                        fileName={fileName}
+                        zoom={zoom}
+                        pageNavigation={this.getPageNavigation()}
+                    />
+                );
             case "image":
                 return <ImagePreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "video":
@@ -470,7 +583,14 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
             case "spreadsheet":
                 return <SpreadsheetPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
             case "presentation":
-                return <PresentationPreview url={fileUrl} fileName={fileName} zoom={zoom} />;
+                return (
+                    <PresentationPreview
+                        url={fileUrl}
+                        fileName={fileName}
+                        zoom={zoom}
+                        pageNavigation={this.getPageNavigation()}
+                    />
+                );
             case "text":
             case "code":
                 return <TextCodePreview url={fileUrl} fileName={fileName} zoom={zoom} />;
