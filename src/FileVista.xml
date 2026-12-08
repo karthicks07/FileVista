@@ -24,6 +24,28 @@
                 <returnType type="String" />
             </property>
         </propertyGroup>
+        <propertyGroup caption="Appearance">
+            <property key="theme" type="enumeration" defaultValue="modern">
+                <caption>Theme</caption>
+                <description>"Modern" is the light FileVista viewer. "Classic" looks like a browser PDF viewer: a dark toolbar with page number, zoom, rotate, print and download.</description>
+                <enumerationValues>
+                    <enumerationValue key="modern">Modern</enumerationValue>
+                    <enumerationValue key="classic">Classic</enumerationValue>
+                </enumerationValues>
+            </property>
+            <property key="showPrint" type="boolean" defaultValue="false">
+                <caption>Show print button</caption>
+                <description>Modern theme only: show a button that prints the file. The Classic theme always shows it.</description>
+            </property>
+            <property key="showRotate" type="boolean" defaultValue="false">
+                <caption>Show rotate button</caption>
+                <description>Modern theme only: show a button that rotates PDF pages, images and slides. The Classic theme always shows it.</description>
+            </property>
+            <property key="showDownload" type="boolean" defaultValue="false">
+                <caption>Show download button</caption>
+                <description>Modern theme only: show a button that downloads the file. The Classic theme always shows it.</description>
+            </property>
+        </propertyGroup>
         <propertyGroup caption="Navigation">
             <property key="pageNavigation" type="enumeration" defaultValue="scroll">
                 <caption>Page navigation</caption>

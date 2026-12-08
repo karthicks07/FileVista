@@ -1,6 +1,8 @@
 import { ReactNode, useState } from "react";
 import { useElementSize } from "../utils/useElementSize";
 import { useZoomScrollAnchor } from "../utils/zoom";
+import { printImages } from "../utils/fileActions";
+import { usePrintAction, useViewerHost } from "../utils/viewerHost";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./ImagePreview.css";
 
@@ -18,15 +20,17 @@ interface NaturalSize {
 
 export function ImagePreview({ url, fileName, zoom }: ImagePreviewProps): ReactNode {
     const [bodyRef, bodySize, bodyElement] = useElementSize<HTMLDivElement>();
-    const [rotation, setRotation] = useState(0);
+    // Rotation is shared with the toolbar's rotate button.
+    const { rotation, rotate } = useViewerHost();
     const [natural, setNatural] = useState<NaturalSize | null>(null);
     const [error, setError] = useState(false);
 
     // Keep the same part of the image in view while zooming.
     useZoomScrollAnchor(bodyElement, zoom);
+    usePrintAction(natural && !error ? () => printImages([url]) : null);
 
-    const rotateLeft = (): void => setRotation(current => (current + 270) % 360);
-    const rotateRight = (): void => setRotation(current => (current + 90) % 360);
+    const rotateLeft = (): void => rotate(-90);
+    const rotateRight = (): void => rotate(90);
 
     if (error) {
         return (

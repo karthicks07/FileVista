@@ -34,7 +34,7 @@ interface ScrollAnchor {
  * point at the center of the view stays at the center (the top stays at the
  * top). Without it, zooming a long document jumps to an unrelated place.
  */
-export function useZoomScrollAnchor(container: HTMLElement | null, zoom: number): void {
+export function useZoomScrollAnchor(container: HTMLElement | null, zoom: unknown): void {
     const anchorRef = useRef<ScrollAnchor | null>(null);
 
     useEffect(() => {

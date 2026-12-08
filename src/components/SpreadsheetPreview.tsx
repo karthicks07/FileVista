@@ -2,6 +2,8 @@ import { ReactNode, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
 import { SEARCH_SKIP_ATTRIBUTE, useDomSearch } from "../utils/search";
+import { escapeHtml, printHtml } from "../utils/fileActions";
+import { usePrintAction } from "../utils/viewerHost";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./SpreadsheetPreview.css";
 
@@ -23,6 +25,15 @@ interface SpreadsheetData {
 }
 
 const MAX_PREVIEW_ROWS = 500;
+
+const SHEET_PRINT_CSS = `
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 10pt; color: #1f2937; }
+    h1 { margin: 0 0 8pt; font-size: 12pt; }
+    table { border-collapse: collapse; }
+    th, td { padding: 2pt 5pt; border: 0.5pt solid #b8bec8; text-align: left; vertical-align: top; white-space: nowrap; }
+    th { background: #eef1f5; font-weight: 600; }
+    thead { display: table-header-group; }
+`;
 const MAX_PREVIEW_COLUMNS = 30;
 
 function getColumnLabel(columnIndex: number): string {
@@ -136,6 +147,22 @@ export function SpreadsheetPreview({ url, fileName, zoom }: SpreadsheetPreviewPr
     // Searches the worksheet on screen; row numbers and column letters are skipped.
     const [gridBody, setGridBody] = useState<HTMLDivElement | null>(null);
     useDomSearch(gridBody, gridBody, rows);
+
+    // Print the worksheet on screen (the previewed rows and columns).
+    usePrintAction(
+        rows.length > 0
+            ? () => {
+                  const table = gridBody?.querySelector("table")?.cloneNode(true) as HTMLTableElement | undefined;
+
+                  if (!table) {
+                      return Promise.resolve();
+                  }
+
+                  table.style.removeProperty("zoom");
+                  return printHtml(`<h1>${escapeHtml(activeSheet)}</h1>${table.outerHTML}`, SHEET_PRINT_CSS);
+              }
+            : null
+    );
 
     if (loading || error || !spreadsheet) {
         return (

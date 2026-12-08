@@ -215,3 +215,267 @@
         padding: 0 8px 8px;
     }
 }
+
+/* ==========================================================================
+ * Classic theme: looks like a browser's built-in PDF viewer. One dark
+ * toolbar, dark surroundings, white pages.
+ * ======================================================================== */
+
+.ufv-container.ufv-theme-classic {
+    --ufv-classic-toolbar: #3c3c3c;
+    --ufv-classic-surface: #282828;
+    --ufv-classic-panel: #2f2f2f;
+    --ufv-classic-border: #1e1e1e;
+    --ufv-classic-text: #e8eaed;
+    --ufv-classic-muted: #9aa0a6;
+    --ufv-classic-field: #1f1f1f;
+    --ufv-classic-hover: rgba(255, 255, 255, 0.12);
+    --ufv-classic-accent: #8ab4f8;
+
+    border: 1px solid var(--ufv-classic-border);
+    border-radius: 8px;
+    background: var(--ufv-classic-surface);
+    color: var(--ufv-classic-text);
+    font-family: "Segoe UI", Roboto, Arial, Helvetica, sans-serif;
+}
+
+.ufv-classic-toolbar {
+    display: grid;
+    flex-shrink: 0;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    min-height: 56px;
+    padding: 0 12px;
+    background: var(--ufv-classic-toolbar);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    box-sizing: border-box;
+    position: relative;
+    z-index: 2;
+}
+
+.ufv-classic-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ufv-classic-right {
+    justify-content: flex-end;
+}
+
+.ufv-classic-title {
+    min-width: 0;
+    margin-left: 8px;
+    overflow: hidden;
+    color: var(--ufv-classic-text);
+    font-size: 15px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ufv-classic-button {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ufv-classic-text);
+    cursor: pointer;
+    transition: background 120ms ease;
+}
+
+.ufv-classic-button svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* The reload icon keeps its shape but follows the light icon colour here. */
+.ufv-classic-button svg.ufv-refresh-icon {
+    width: 15px;
+    height: 18px;
+}
+
+.ufv-classic-button svg.ufv-refresh-icon path {
+    stroke: currentColor;
+}
+
+.ufv-classic-button:hover:not(:disabled),
+.ufv-classic-button--active {
+    background: var(--ufv-classic-hover);
+}
+
+.ufv-classic-button:focus-visible {
+    outline: 2px solid var(--ufv-classic-accent);
+    outline-offset: 1px;
+}
+
+.ufv-classic-button:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+}
+
+.ufv-classic-field {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 2px;
+    background: var(--ufv-classic-field);
+    color: var(--ufv-classic-text);
+    font: inherit;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+}
+
+.ufv-classic-page-input {
+    width: 46px;
+    text-align: center;
+}
+
+.ufv-classic-page-input:focus {
+    outline: 2px solid var(--ufv-classic-accent);
+    outline-offset: 0;
+}
+
+.ufv-classic-page-count {
+    margin: 0 4px 0 6px;
+    color: var(--ufv-classic-text);
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ufv-classic-zoom {
+    min-width: 64px;
+}
+
+.ufv-classic-divider {
+    flex: 0 0 1px;
+    width: 1px;
+    height: 24px;
+    margin: 0 8px;
+    background: rgba(255, 255, 255, 0.28);
+}
+
+/* Content area: edge to edge, dark around the pages. */
+.ufv-theme-classic .ufv-preview-area,
+.ufv-container.ufv-theme-classic:fullscreen .ufv-preview-area {
+    padding: 0;
+}
+
+.ufv-theme-classic .ufv-viewer {
+    border: 0;
+    border-radius: 0;
+    background: var(--ufv-classic-surface);
+}
+
+.ufv-theme-classic .ufv-viewer-body--stage {
+    background: var(--ufv-classic-surface);
+}
+
+.ufv-theme-classic .ufv-viewer-page {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* Format specific bars and footers (text, sheets, images, media) turn dark. */
+.ufv-theme-classic .ufv-viewer-bar,
+.ufv-theme-classic .ufv-viewer-footer {
+    border-color: var(--ufv-classic-border);
+    background: var(--ufv-classic-panel);
+    color: var(--ufv-classic-muted);
+}
+
+.ufv-theme-classic .ufv-viewer-label {
+    color: var(--ufv-classic-text);
+}
+
+.ufv-theme-classic .ufv-viewer-button {
+    border-color: rgba(255, 255, 255, 0.2);
+    background: transparent;
+    color: var(--ufv-classic-text);
+}
+
+.ufv-theme-classic .ufv-viewer-button:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: var(--ufv-classic-hover);
+}
+
+.ufv-theme-classic .ufv-viewer-button.active {
+    border-color: var(--ufv-classic-accent);
+    background: rgba(138, 180, 248, 0.18);
+    color: var(--ufv-classic-text);
+}
+
+.ufv-theme-classic .ufv-viewer-badge {
+    background: rgba(138, 180, 248, 0.18);
+    color: var(--ufv-classic-accent);
+}
+
+/* Search bar: a dark strip under the toolbar. */
+.ufv-theme-classic .ufv-search-bar {
+    margin: 0;
+    border: 0;
+    border-bottom: 1px solid var(--ufv-classic-border);
+    border-radius: 0;
+    background: var(--ufv-classic-panel);
+}
+
+.ufv-theme-classic .ufv-search-field {
+    border-color: transparent;
+    background: var(--ufv-classic-field);
+}
+
+.ufv-theme-classic .ufv-search-field:focus-within {
+    border-color: var(--ufv-classic-accent);
+    box-shadow: none;
+}
+
+.ufv-theme-classic .ufv-search-field svg {
+    stroke: var(--ufv-classic-muted);
+}
+
+.ufv-theme-classic .ufv-search-input {
+    color: var(--ufv-classic-text);
+}
+
+.ufv-theme-classic .ufv-search-status {
+    color: var(--ufv-classic-muted);
+}
+
+.ufv-theme-classic .ufv-search-status--empty {
+    color: #f28b82;
+}
+
+@media (max-width: 700px) {
+    .ufv-classic-toolbar {
+        grid-template-columns: auto 1fr;
+        row-gap: 4px;
+        padding: 6px 8px;
+    }
+
+    .ufv-classic-center {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        justify-content: center;
+    }
+
+    .ufv-classic-divider {
+        margin: 0 4px;
+    }
+}

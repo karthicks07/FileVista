@@ -11,8 +11,25 @@ import { PresentationPreview } from "./components/PresentationPreview";
 import { TextCodePreview } from "./components/TextCodePreview";
 import { ViewerMessage, ViewerStatus } from "./components/ViewerShell";
 import { SearchBar } from "./components/SearchBar";
+import {
+    ChevronLeftIcon,
+    ChevronRightIcon,
+    DownloadIcon,
+    FitIcon,
+    FullscreenIcon,
+    MinusIcon,
+    PlusIcon,
+    PrintIcon,
+    ReloadIcon,
+    RotateIcon,
+    SearchIcon,
+    ZoomInIcon,
+    ZoomOutIcon
+} from "./components/Icons";
+import { downloadFile } from "./utils/fileActions";
 import { PageNavigation } from "./utils/pageScroll";
 import { EMPTY_SEARCH_RESULT, SearchContext, SearchContextValue, SearchRequest, SearchResult } from "./utils/search";
+import { PagePosition, PrintAction, Theme, ViewerHostContext, ViewerHostValue } from "./utils/viewerHost";
 import "./ui/FileVista.css";
 
 type FileCategory =
@@ -39,6 +56,15 @@ interface FileVistaState {
     /** What the viewer searches for: the typed text, applied after a short pause. */
     searchRequest: SearchRequest;
     searchResult: SearchResult;
+    /** Clockwise rotation in degrees (0, 90, 180, 270) for PDF pages, images and slides. */
+    rotation: number;
+    /** Page position the viewer reported (PDF, presentation), for the Classic page box. */
+    pagePosition: PagePosition | null;
+    /** Text typed in the Classic page box; null while not editing. */
+    pageDraft: string | null;
+    /** The viewer offers printing. */
+    canPrint: boolean;
+    busyAction: "print" | "download" | null;
 }
 
 /** Zoom change per wheel pixel: one mouse-wheel notch is about one zoom step. */
@@ -171,6 +197,9 @@ const SUPPORTED_EXTENSIONS = new Set(
 /** Viewers with text the in-widget search can find. */
 const SEARCHABLE_CATEGORIES = new Set<FileCategory>(["pdf", "document", "spreadsheet", "presentation", "text", "code"]);
 
+/** Viewers that can show their content turned. */
+const ROTATABLE_CATEGORIES = new Set<FileCategory>(["pdf", "image", "presentation"]);
+
 /** Viewers where zooming makes sense. */
 const ZOOMABLE_CATEGORIES = new Set<FileCategory>([
     "pdf",
@@ -193,6 +222,9 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     private pendingWheelZoom: number | null = null;
     private wheelFrame = 0;
     private wheelEndTimer: ReturnType<typeof setTimeout> | undefined;
+    private printAction: PrintAction | null = null;
+    private goToPageAction: ((page: number) => void) | null = null;
+    private hostContext: ViewerHostValue;
 
     constructor(props: FileVistaContainerProps) {
         super(props);
@@ -204,9 +236,15 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
             searchOpen: false,
             searchText: "",
             searchRequest: { query: "", step: 0, direction: 1 },
-            searchResult: EMPTY_SEARCH_RESULT
+            searchResult: EMPTY_SEARCH_RESULT,
+            rotation: 0,
+            pagePosition: null,
+            pageDraft: null,
+            canPrint: false,
+            busyAction: null
         };
         this.searchContext = { request: this.state.searchRequest, report: this.handleSearchReport };
+        this.hostContext = this.createHostContext();
     }
 
     componentDidMount(): void {
@@ -221,9 +259,9 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
             return;
         }
 
-        // A different file starts again at 100 %.
-        if (this.state.zoom !== 100) {
-            this.setState({ zoom: 100 });
+        // A different file starts again at 100 %, unrotated.
+        if (this.state.zoom !== 100 || this.state.rotation !== 0) {
+            this.setState({ zoom: 100, rotation: 0 });
         }
 
         if (this.state.searchOpen && !this.isSearchable()) {
@@ -450,9 +488,123 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     private handleRefresh = (): void => {
         this.setState(current => ({
             refreshKey: current.refreshKey + 1,
-            zoom: 100
+            zoom: 100,
+            rotation: 0
         }));
     };
+
+    /** Turns the view by `delta` degrees; the toolbar button turns counterclockwise. */
+    private rotate = (delta: number): void => {
+        this.setState(current => ({ rotation: (((current.rotation + delta) % 360) + 360) % 360 }));
+    };
+
+    private handleRotate = (): void => this.rotate(-90);
+
+    private handleReportPages = (position: PagePosition | null, goTo: ((page: number) => void) | null): void => {
+        this.goToPageAction = goTo;
+        this.setState(current => {
+            const previous = current.pagePosition;
+            const unchanged =
+                previous === position ||
+                (previous !== null &&
+                    position !== null &&
+                    previous.page === position.page &&
+                    previous.count === position.count &&
+                    previous.unit === position.unit);
+
+            return unchanged ? null : { pagePosition: position };
+        });
+    };
+
+    private handleRegisterPrint = (print: PrintAction | null): void => {
+        this.printAction = print;
+        this.setState(current => (current.canPrint === (print !== null) ? null : { canPrint: print !== null }));
+    };
+
+    private handlePrint = async (): Promise<void> => {
+        if (!this.printAction || this.state.busyAction) {
+            return;
+        }
+
+        this.setState({ busyAction: "print" });
+
+        try {
+            await this.printAction();
+        } catch (reason) {
+            console.error("FileVista: printing failed.", reason);
+        } finally {
+            this.setState({ busyAction: null });
+        }
+    };
+
+    private handleDownload = async (): Promise<void> => {
+        const file = this.getFile();
+
+        if (!file?.uri || this.state.busyAction) {
+            return;
+        }
+
+        this.setState({ busyAction: "download" });
+
+        try {
+            await downloadFile(file.uri, this.getFileName());
+        } finally {
+            this.setState({ busyAction: null });
+        }
+    };
+
+    /** Classic page box: go to the typed page. */
+    private commitPageDraft = (): void => {
+        const { pageDraft, pagePosition } = this.state;
+        const target = Number(pageDraft);
+
+        if (pagePosition && pageDraft !== null && target > 0) {
+            this.goToPageAction?.(Math.min(pagePosition.count, Math.round(target)));
+        }
+
+        this.setState({ pageDraft: null });
+    };
+
+    private goToRelativePage = (delta: number): void => {
+        const position = this.state.pagePosition;
+
+        if (position) {
+            this.goToPageAction?.(Math.min(position.count, Math.max(1, position.page + delta)));
+        }
+    };
+
+    private createHostContext(): ViewerHostValue {
+        return {
+            theme: this.getTheme(),
+            rotation: this.state.rotation,
+            rotate: this.rotate,
+            reportPages: this.handleReportPages,
+            registerPrint: this.handleRegisterPrint
+        };
+    }
+
+    /** Same object until one of its values changes, so viewers do not re-render for nothing. */
+    private getHostContext(): ViewerHostValue {
+        const current = this.hostContext;
+
+        if (current.theme !== this.getTheme() || current.rotation !== this.state.rotation) {
+            this.hostContext = this.createHostContext();
+        }
+
+        return this.hostContext;
+    }
+
+    private getTheme(): Theme {
+        return this.props.theme === "classic" ? "classic" : "modern";
+    }
+
+    private isRotatable(): boolean {
+        return (
+            Boolean(this.getFile()?.uri) &&
+            SUPPORTED_EXTENSIONS.has(this.getFileExtension()) &&
+            ROTATABLE_CATEGORIES.has(this.getFileCategory())
+        );
+    }
 
     private handleFullscreen = async (): Promise<void> => {
         const viewer = this.viewerRef.current;
@@ -649,131 +801,21 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
     }
 
     render(): ReactNode {
-        const hasFile = Boolean(this.getFile()?.uri);
-        const canZoom = this.isZoomable();
-        const { zoom, isFullscreen, refreshKey } = this.state;
-        const headerText = this.props.headert?.value ?? "";
-        const zoomUnavailable = hasFile && !canZoom ? "Zoom is not available for this file type" : undefined;
-        const canSearch = this.isSearchable();
-        const { searchOpen, searchText, searchRequest, searchResult } = this.state;
+        const classic = this.getTheme() === "classic";
+        const { refreshKey, searchOpen, searchText, searchRequest, searchResult } = this.state;
 
         return (
             <div
-                className={classNames("ufv-container", this.props.class)}
+                className={classNames(
+                    "ufv-container",
+                    classic ? "ufv-theme-classic" : "ufv-theme-modern",
+                    this.props.class
+                )}
                 style={this.getContainerStyle()}
                 ref={this.viewerRef}
                 tabIndex={this.props.tabIndex}
             >
-                <div className="ufv-toolbar">
-                    <div className="ufv-toolbar-group ufv-toolbar-left">
-                        <button
-                            type="button"
-                            className="ufv-icon-button"
-                            onClick={this.handleZoomOut}
-                            disabled={!canZoom || zoom <= MIN_ZOOM}
-                            aria-label="Zoom out"
-                            title={zoomUnavailable ?? "Zoom out"}
-                        >
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5M7.5 10.8h6.6" />
-                            </svg>
-                        </button>
-
-                        <button
-                            type="button"
-                            className="ufv-zoom-value"
-                            onClick={this.handleZoomReset}
-                            disabled={!canZoom || zoom === 100}
-                            aria-label={`Zoom ${zoom}%. Reset to 100%`}
-                            title={zoomUnavailable ?? "Reset zoom"}
-                        >
-                            {canZoom ? `${zoom}%` : "–"}
-                        </button>
-
-                        <button
-                            type="button"
-                            className="ufv-icon-button"
-                            onClick={this.handleZoomIn}
-                            disabled={!canZoom || zoom >= MAX_ZOOM}
-                            aria-label="Zoom in"
-                            title={zoomUnavailable ?? "Zoom in"}
-                        >
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5M10.8 7.5v6.6M7.5 10.8h6.6" />
-                            </svg>
-                        </button>
-                    </div>
-
-                    <div className="ufv-header-title" title={headerText}>
-                        {headerText}
-                    </div>
-
-                    <div className="ufv-toolbar-group ufv-toolbar-right">
-                        <button
-                            type="button"
-                            className={classNames("ufv-icon-button", { "ufv-icon-button--active": searchOpen })}
-                            onClick={this.toggleSearch}
-                            disabled={!canSearch && !searchOpen}
-                            aria-label="Find in document"
-                            aria-pressed={searchOpen}
-                            title={
-                                hasFile && !canSearch ? "Search is not available for this file type" : "Find (Ctrl+F)"
-                            }
-                        >
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5" />
-                            </svg>
-                        </button>
-
-                        <button
-                            type="button"
-                            className="ufv-icon-button"
-                            onClick={this.handleRefresh}
-                            disabled={!hasFile}
-                            aria-label="Reload preview"
-                            title="Reload"
-                        >
-                            <svg
-                                className="ufv-refresh-icon"
-                                width="14"
-                                height="17"
-                                viewBox="0 0 14 17"
-                                fill="none"
-                                aria-hidden="true"
-                            >
-                                <path
-                                    d="M5.26416 11.5833H1.09749V15.75M8.59749 4.91667H12.7642V0.75M0.75 5.75284C1.21724 4.59638 1.99953 3.5942 3.00795 2.86019C4.01638 2.12618 5.21154 1.6896 6.45562 1.60042C7.6997 1.51125 8.94311 1.77284 10.0459 2.35551C11.1487 2.93819 12.0652 3.81878 12.6926 4.89677M13.1121 10.7476C12.6449 11.904 11.8626 12.9062 10.8542 13.6402C9.84574 14.3742 8.6518 14.8102 7.40772 14.8994C6.16363 14.9886 4.91921 14.727 3.81641 14.1444C2.7136 13.5617 1.79651 12.6813 1.16911 11.6033"
-                                    stroke="#1877F2"
-                                    strokeWidth="1.5"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                />
-                            </svg>
-                        </button>
-
-                        <button
-                            type="button"
-                            className="ufv-icon-button"
-                            onClick={this.handleFullscreen}
-                            disabled={!hasFile && !isFullscreen}
-                            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-                            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                        >
-                            {isFullscreen ? (
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
-                                </svg>
-                            ) : (
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
-                                </svg>
-                            )}
-                        </button>
-                    </div>
-                </div>
+                {classic ? this.renderClassicToolbar() : this.renderModernToolbar()}
 
                 <div className="ufv-preview-area">
                     {searchOpen && (
@@ -789,14 +831,345 @@ export class FileVista extends Component<FileVistaContainerProps, FileVistaState
                         />
                     )}
 
-                    <SearchContext.Provider value={this.getSearchContext()}>
-                        {/* Keyed by file and reload counter: every viewer starts with fresh state. */}
-                        <div className="ufv-preview-content" key={`${refreshKey}|${this.getFile()?.uri ?? ""}`}>
-                            {this.renderPreview()}
-                        </div>
-                    </SearchContext.Provider>
+                    <ViewerHostContext.Provider value={this.getHostContext()}>
+                        <SearchContext.Provider value={this.getSearchContext()}>
+                            {/* Keyed by file and reload counter: every viewer starts with fresh state. */}
+                            <div className="ufv-preview-content" key={`${refreshKey}|${this.getFile()?.uri ?? ""}`}>
+                                {this.renderPreview()}
+                            </div>
+                        </SearchContext.Provider>
+                    </ViewerHostContext.Provider>
                 </div>
             </div>
+        );
+    }
+
+    /** Availability of each toolbar action, with the reason when it is not available. */
+    private getActions(): {
+        hasFile: boolean;
+        zoomTitle: string | undefined;
+        canZoom: boolean;
+        canSearch: boolean;
+        canRotate: boolean;
+        canPrint: boolean;
+    } {
+        const hasFile = Boolean(this.getFile()?.uri);
+        const canZoom = this.isZoomable();
+
+        return {
+            hasFile,
+            canZoom,
+            zoomTitle: hasFile && !canZoom ? "Zoom is not available for this file type" : undefined,
+            canSearch: this.isSearchable(),
+            canRotate: this.isRotatable(),
+            canPrint: this.state.canPrint
+        };
+    }
+
+    private renderModernToolbar(): ReactNode {
+        const { zoom, searchOpen, busyAction } = this.state;
+        const { hasFile, canZoom, zoomTitle, canSearch, canRotate, canPrint } = this.getActions();
+        const headerText = this.props.headert?.value ?? "";
+
+        return (
+            <div className="ufv-toolbar">
+                <div className="ufv-toolbar-group ufv-toolbar-left">
+                    <button
+                        type="button"
+                        className="ufv-icon-button"
+                        onClick={this.handleZoomOut}
+                        disabled={!canZoom || zoom <= MIN_ZOOM}
+                        aria-label="Zoom out"
+                        title={zoomTitle ?? "Zoom out"}
+                    >
+                        <ZoomOutIcon />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="ufv-zoom-value"
+                        onClick={this.handleZoomReset}
+                        disabled={!canZoom || zoom === 100}
+                        aria-label={`Zoom ${zoom}%. Reset to 100%`}
+                        title={zoomTitle ?? "Reset zoom"}
+                    >
+                        {canZoom ? `${zoom}%` : "–"}
+                    </button>
+
+                    <button
+                        type="button"
+                        className="ufv-icon-button"
+                        onClick={this.handleZoomIn}
+                        disabled={!canZoom || zoom >= MAX_ZOOM}
+                        aria-label="Zoom in"
+                        title={zoomTitle ?? "Zoom in"}
+                    >
+                        <ZoomInIcon />
+                    </button>
+                </div>
+
+                <div className="ufv-header-title" title={headerText}>
+                    {headerText}
+                </div>
+
+                <div className="ufv-toolbar-group ufv-toolbar-right">
+                    <button
+                        type="button"
+                        className={classNames("ufv-icon-button", { "ufv-icon-button--active": searchOpen })}
+                        onClick={this.toggleSearch}
+                        disabled={!canSearch && !searchOpen}
+                        aria-label="Find in document"
+                        aria-pressed={searchOpen}
+                        title={hasFile && !canSearch ? "Search is not available for this file type" : "Find (Ctrl+F)"}
+                    >
+                        <SearchIcon />
+                    </button>
+
+                    {this.props.showRotate && (
+                        <button
+                            type="button"
+                            className="ufv-icon-button"
+                            onClick={this.handleRotate}
+                            disabled={!canRotate}
+                            aria-label="Rotate counterclockwise"
+                            title={hasFile && !canRotate ? "Rotate is not available for this file type" : "Rotate"}
+                        >
+                            <RotateIcon />
+                        </button>
+                    )}
+
+                    {this.props.showDownload && (
+                        <button
+                            type="button"
+                            className="ufv-icon-button"
+                            onClick={this.handleDownload}
+                            disabled={!hasFile || busyAction === "download"}
+                            aria-label="Download"
+                            title="Download"
+                        >
+                            <DownloadIcon />
+                        </button>
+                    )}
+
+                    {this.props.showPrint && (
+                        <button
+                            type="button"
+                            className="ufv-icon-button"
+                            onClick={this.handlePrint}
+                            disabled={!canPrint || busyAction === "print"}
+                            aria-label="Print"
+                            title={hasFile && !canPrint ? "Print is not available for this file type" : "Print"}
+                        >
+                            <PrintIcon />
+                        </button>
+                    )}
+
+                    {this.renderReloadButton("ufv-icon-button")}
+                    {this.renderFullscreenButton("ufv-icon-button")}
+                </div>
+            </div>
+        );
+    }
+
+    /**
+     * Classic theme: one dark bar like a browser PDF viewer. File name on the
+     * left; page box, zoom, fit and rotate in the middle; search, reload,
+     * fullscreen, download and print on the right.
+     */
+    private renderClassicToolbar(): ReactNode {
+        const { zoom, searchOpen, busyAction, pagePosition, pageDraft } = this.state;
+        const { hasFile, canZoom, zoomTitle, canSearch, canRotate, canPrint } = this.getActions();
+        const title = this.props.headert?.value || (hasFile ? this.getFileName() : "");
+        const showPageArrows = this.getPageNavigation() === "buttons";
+        const unitLabel = pagePosition?.unit === "slide" ? "Slide" : "Page";
+
+        return (
+            <div className="ufv-classic-toolbar">
+                <div className="ufv-classic-group ufv-classic-left">
+                    <span className="ufv-classic-title" title={title}>
+                        {title}
+                    </span>
+                </div>
+
+                <div className="ufv-classic-group ufv-classic-center">
+                    {pagePosition && (
+                        <>
+                            {showPageArrows && (
+                                <button
+                                    type="button"
+                                    className="ufv-classic-button"
+                                    onClick={() => this.goToRelativePage(-1)}
+                                    disabled={pagePosition.page <= 1}
+                                    aria-label={`Previous ${unitLabel.toLowerCase()}`}
+                                    title={`Previous ${unitLabel.toLowerCase()}`}
+                                >
+                                    <ChevronLeftIcon />
+                                </button>
+                            )}
+
+                            <input
+                                className="ufv-classic-field ufv-classic-page-input"
+                                type="text"
+                                inputMode="numeric"
+                                aria-label={`${unitLabel} number`}
+                                value={pageDraft ?? String(pagePosition.page)}
+                                onChange={event =>
+                                    this.setState({ pageDraft: event.target.value.replace(/[^0-9]/g, "") })
+                                }
+                                onBlur={this.commitPageDraft}
+                                onKeyDown={event => {
+                                    if (event.key === "Enter") {
+                                        this.commitPageDraft();
+                                    }
+                                }}
+                            />
+                            <span className="ufv-classic-page-count">/ {pagePosition.count}</span>
+
+                            {showPageArrows && (
+                                <button
+                                    type="button"
+                                    className="ufv-classic-button"
+                                    onClick={() => this.goToRelativePage(1)}
+                                    disabled={pagePosition.page >= pagePosition.count}
+                                    aria-label={`Next ${unitLabel.toLowerCase()}`}
+                                    title={`Next ${unitLabel.toLowerCase()}`}
+                                >
+                                    <ChevronRightIcon />
+                                </button>
+                            )}
+
+                            <span className="ufv-classic-divider" aria-hidden="true" />
+                        </>
+                    )}
+
+                    <button
+                        type="button"
+                        className="ufv-classic-button"
+                        onClick={this.handleZoomOut}
+                        disabled={!canZoom || zoom <= MIN_ZOOM}
+                        aria-label="Zoom out"
+                        title={zoomTitle ?? "Zoom out"}
+                    >
+                        <MinusIcon />
+                    </button>
+
+                    <span className="ufv-classic-field ufv-classic-zoom" aria-label={`Zoom ${zoom}%`}>
+                        {canZoom ? `${zoom}%` : "–"}
+                    </span>
+
+                    <button
+                        type="button"
+                        className="ufv-classic-button"
+                        onClick={this.handleZoomIn}
+                        disabled={!canZoom || zoom >= MAX_ZOOM}
+                        aria-label="Zoom in"
+                        title={zoomTitle ?? "Zoom in"}
+                    >
+                        <PlusIcon />
+                    </button>
+
+                    <span className="ufv-classic-divider" aria-hidden="true" />
+
+                    <button
+                        type="button"
+                        className="ufv-classic-button"
+                        onClick={this.handleZoomReset}
+                        disabled={!canZoom || zoom === 100}
+                        aria-label="Fit to view"
+                        title={zoomTitle ?? "Fit to view"}
+                    >
+                        <FitIcon />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="ufv-classic-button"
+                        onClick={this.handleRotate}
+                        disabled={!canRotate}
+                        aria-label="Rotate counterclockwise"
+                        title={
+                            hasFile && !canRotate
+                                ? "Rotate is not available for this file type"
+                                : "Rotate counterclockwise"
+                        }
+                    >
+                        <RotateIcon />
+                    </button>
+                </div>
+
+                <div className="ufv-classic-group ufv-classic-right">
+                    <button
+                        type="button"
+                        className={classNames("ufv-classic-button", { "ufv-classic-button--active": searchOpen })}
+                        onClick={this.toggleSearch}
+                        disabled={!canSearch && !searchOpen}
+                        aria-label="Find in document"
+                        aria-pressed={searchOpen}
+                        title={hasFile && !canSearch ? "Search is not available for this file type" : "Find (Ctrl+F)"}
+                    >
+                        <SearchIcon />
+                    </button>
+
+                    {this.renderReloadButton("ufv-classic-button")}
+                    {this.renderFullscreenButton("ufv-classic-button")}
+
+                    <span className="ufv-classic-divider" aria-hidden="true" />
+
+                    <button
+                        type="button"
+                        className="ufv-classic-button"
+                        onClick={this.handleDownload}
+                        disabled={!hasFile || busyAction === "download"}
+                        aria-label="Download"
+                        title="Download"
+                    >
+                        <DownloadIcon />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="ufv-classic-button"
+                        onClick={this.handlePrint}
+                        disabled={!canPrint || busyAction === "print"}
+                        aria-label="Print"
+                        title={hasFile && !canPrint ? "Print is not available for this file type" : "Print"}
+                    >
+                        <PrintIcon />
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    private renderReloadButton(className: string): ReactNode {
+        return (
+            <button
+                type="button"
+                className={className}
+                onClick={this.handleRefresh}
+                disabled={!this.getFile()?.uri}
+                aria-label="Reload preview"
+                title="Reload"
+            >
+                <ReloadIcon />
+            </button>
+        );
+    }
+
+    private renderFullscreenButton(className: string): ReactNode {
+        const { isFullscreen } = this.state;
+
+        return (
+            <button
+                type="button"
+                className={className}
+                onClick={this.handleFullscreen}
+                disabled={!this.getFile()?.uri && !isFullscreen}
+                aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            >
+                <FullscreenIcon exit={isFullscreen} />
+            </button>
         );
     }
 }

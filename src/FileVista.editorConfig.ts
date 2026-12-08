@@ -99,16 +99,28 @@ export type PreviewProps =
     | SelectableProps
     | DatasourceProps;
 
+/** Removes the given property keys from every group (and nested group). */
+function hideProperties(groups: PropertyGroup[], keys: string[]): void {
+    for (const group of groups) {
+        if (group.properties) {
+            group.properties = group.properties.filter(property => !keys.includes(property.key));
+        }
+
+        if (group.propertyGroups) {
+            hideProperties(group.propertyGroups, keys);
+        }
+    }
+}
+
 export function getProperties(
-    _values: FileVistaPreviewProps,
+    values: FileVistaPreviewProps,
     defaultProperties: Properties /* , target: Platform*/
 ): Properties {
-    // Do the values manipulation here to control the visibility of properties in Studio and Studio Pro conditionally.
-    /* Example
-    if (values.myProperty === "custom") {
-        delete defaultProperties.properties.myOtherProperty;
+    // The Classic theme always shows print, rotate and download.
+    if (values.theme === "classic") {
+        hideProperties(defaultProperties, ["showPrint", "showRotate", "showDownload"]);
     }
-    */
+
     return defaultProperties;
 }
 

@@ -4,6 +4,8 @@ import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/file
 import { useElementSize } from "../utils/useElementSize";
 import { useDomSearch } from "../utils/search";
 import { useZoomScrollAnchor } from "../utils/zoom";
+import { printHtml } from "../utils/fileActions";
+import { usePrintAction } from "../utils/viewerHost";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./DocxPreview.css";
 
@@ -15,6 +17,14 @@ interface DocxPreviewProps {
 }
 
 const DOCX_CLASS_NAME = "ufv-docx-document";
+
+/** Pages already carry their margins: print them edge to edge, one per sheet. */
+const DOCX_PRINT_CSS = `
+    @page { margin: 0; }
+    .${DOCX_CLASS_NAME}-wrapper { padding: 0 !important; background: none !important; }
+    section.${DOCX_CLASS_NAME} { margin: 0 auto !important; box-shadow: none !important; break-after: page; }
+    section.${DOCX_CLASS_NAME}:last-child { break-after: auto; }
+`;
 
 export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNode {
     const documentRef = useRef<HTMLDivElement | null>(null);
@@ -118,6 +128,13 @@ export function DocxPreview({ url, fileName, zoom }: DocxPreviewProps): ReactNod
 
     const rendered = !loading && !error;
     useDomSearch(rendered ? documentElement : null, bodyElement, rendered);
+
+    // Print the rendered pages with the document's own styles, at real size.
+    usePrintAction(
+        rendered && documentElement
+            ? () => printHtml((stylesRef.current?.innerHTML ?? "") + documentElement.innerHTML, DOCX_PRINT_CSS)
+            : null
+    );
 
     return (
         <div className="ufv-viewer ufv-docx-viewer">

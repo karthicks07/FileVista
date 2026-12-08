@@ -6,6 +6,8 @@
 import { DynamicValue, FileValue } from "mendix";
 import { CSSProperties } from "react";
 
+export type ThemeEnum = "modern" | "classic";
+
 export type PageNavigationEnum = "scroll" | "buttons";
 
 export type HeightUnitEnum = "pixels" | "percentageOfParent" | "percentageOfView";
@@ -17,6 +19,10 @@ export interface FileVistaContainerProps {
     tabIndex?: number;
     file: DynamicValue<FileValue>;
     headert?: DynamicValue<string>;
+    theme: ThemeEnum;
+    showPrint: boolean;
+    showRotate: boolean;
+    showDownload: boolean;
     pageNavigation: PageNavigationEnum;
     heightUnit: HeightUnitEnum;
     height: number;
@@ -35,6 +41,10 @@ export interface FileVistaPreviewProps {
     translate: (text: string) => string;
     file: string;
     headert: string;
+    theme: ThemeEnum;
+    showPrint: boolean;
+    showRotate: boolean;
+    showDownload: boolean;
     pageNavigation: PageNavigationEnum;
     heightUnit: HeightUnitEnum;
     height: number | null;

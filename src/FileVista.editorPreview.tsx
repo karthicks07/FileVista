@@ -1,49 +1,33 @@
 import { Component, ReactNode } from "react";
 import { FileVistaPreviewProps } from "../typings/FileVistaProps";
 import { ViewerMessage } from "./components/ViewerShell";
+import {
+    DownloadIcon,
+    FitIcon,
+    FullscreenIcon,
+    MinusIcon,
+    PlusIcon,
+    PrintIcon,
+    ReloadIcon,
+    RotateIcon,
+    SearchIcon,
+    ZoomInIcon,
+    ZoomOutIcon
+} from "./components/Icons";
 
+/** Studio Pro design mode: the widget's frame and toolbar for the chosen theme, without a file. */
 export class preview extends Component<FileVistaPreviewProps> {
     render(): ReactNode {
         // Keep design mode compact; the configured height applies at runtime.
         const height = this.props.heightUnit === "pixels" && this.props.height ? `${this.props.height}px` : "400px";
+        const classic = this.props.theme === "classic";
 
         return (
-            <div className="ufv-container" style={{ height }}>
-                <div className="ufv-toolbar">
-                    <div className="ufv-toolbar-group ufv-toolbar-left">
-                        <button type="button" className="ufv-icon-button" disabled aria-label="Zoom out">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5M7.5 10.8h6.6" />
-                            </svg>
-                        </button>
-                        <button type="button" className="ufv-zoom-value" disabled>
-                            100%
-                        </button>
-                        <button type="button" className="ufv-icon-button" disabled aria-label="Zoom in">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="10.8" cy="10.8" r="6.8" />
-                                <path d="M16 16l5 5M10.8 7.5v6.6M7.5 10.8h6.6" />
-                            </svg>
-                        </button>
-                    </div>
-
-                    <div className="ufv-header-title">{this.props.headert || "FileVista"}</div>
-
-                    <div className="ufv-toolbar-group ufv-toolbar-right">
-                        <button type="button" className="ufv-icon-button" disabled aria-label="Reload">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M20 7v5h-5M4 17v-5h5" />
-                                <path d="M5.6 9a7 7 0 0 1 11.8-2L20 12M4 12l2.6 5a7 7 0 0 0 11.8-2" />
-                            </svg>
-                        </button>
-                        <button type="button" className="ufv-icon-button" disabled aria-label="Fullscreen">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
-                            </svg>
-                        </button>
-                    </div>
-                </div>
+            <div
+                className={classic ? "ufv-container ufv-theme-classic" : "ufv-container ufv-theme-modern"}
+                style={{ height }}
+            >
+                {classic ? this.renderClassicToolbar() : this.renderModernToolbar()}
 
                 <div className="ufv-preview-area">
                     <div className="ufv-preview-content">
@@ -57,6 +41,92 @@ export class preview extends Component<FileVistaPreviewProps> {
                             </div>
                         </div>
                     </div>
+                </div>
+            </div>
+        );
+    }
+
+    private renderModernToolbar(): ReactNode {
+        return (
+            <div className="ufv-toolbar">
+                <div className="ufv-toolbar-group ufv-toolbar-left">
+                    <button type="button" className="ufv-icon-button" disabled aria-label="Zoom out">
+                        <ZoomOutIcon />
+                    </button>
+                    <button type="button" className="ufv-zoom-value" disabled>
+                        100%
+                    </button>
+                    <button type="button" className="ufv-icon-button" disabled aria-label="Zoom in">
+                        <ZoomInIcon />
+                    </button>
+                </div>
+
+                <div className="ufv-header-title">{this.props.headert || "FileVista"}</div>
+
+                <div className="ufv-toolbar-group ufv-toolbar-right">
+                    <button type="button" className="ufv-icon-button" disabled aria-label="Find">
+                        <SearchIcon />
+                    </button>
+                    {this.props.showRotate && (
+                        <button type="button" className="ufv-icon-button" disabled aria-label="Rotate">
+                            <RotateIcon />
+                        </button>
+                    )}
+                    {this.props.showDownload && (
+                        <button type="button" className="ufv-icon-button" disabled aria-label="Download">
+                            <DownloadIcon />
+                        </button>
+                    )}
+                    {this.props.showPrint && (
+                        <button type="button" className="ufv-icon-button" disabled aria-label="Print">
+                            <PrintIcon />
+                        </button>
+                    )}
+                    <button type="button" className="ufv-icon-button" disabled aria-label="Reload">
+                        <ReloadIcon />
+                    </button>
+                    <button type="button" className="ufv-icon-button" disabled aria-label="Fullscreen">
+                        <FullscreenIcon exit={false} />
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    private renderClassicToolbar(): ReactNode {
+        return (
+            <div className="ufv-classic-toolbar">
+                <div className="ufv-classic-group ufv-classic-left">
+                    <span className="ufv-classic-title">{this.props.headert || "FileVista"}</span>
+                </div>
+
+                <div className="ufv-classic-group ufv-classic-center">
+                    <span className="ufv-classic-field ufv-classic-page-input">1</span>
+                    <span className="ufv-classic-page-count">/ 1</span>
+                    <span className="ufv-classic-divider" />
+                    <button type="button" className="ufv-classic-button" disabled aria-label="Zoom out">
+                        <MinusIcon />
+                    </button>
+                    <span className="ufv-classic-field ufv-classic-zoom">100%</span>
+                    <button type="button" className="ufv-classic-button" disabled aria-label="Zoom in">
+                        <PlusIcon />
+                    </button>
+                    <span className="ufv-classic-divider" />
+                    <button type="button" className="ufv-classic-button" disabled aria-label="Fit">
+                        <FitIcon />
+                    </button>
+                    <button type="button" className="ufv-classic-button" disabled aria-label="Rotate">
+                        <RotateIcon />
+                    </button>
+                </div>
+
+                <div className="ufv-classic-group ufv-classic-right">
+                    <button type="button" className="ufv-classic-button" disabled aria-label="Download">
+                        <DownloadIcon />
+                    </button>
+                    <button type="button" className="ufv-classic-button" disabled aria-label="Print">
+                        <PrintIcon />
+                    </button>
                 </div>
             </div>
         );

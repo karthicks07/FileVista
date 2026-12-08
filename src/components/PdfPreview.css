@@ -88,3 +88,18 @@
     background: rgba(0, 102, 255, 0.25);
     color: transparent;
 }
+
+/* Rotated pages: the text layer is sized unturned by PdfPreview.tsx and
+   turned here around its top-left corner to lie over the turned canvas
+   (same rules as PDF.js web/pdf_viewer.css). */
+.ufv-pdf-text-layer[data-main-rotation="90"] {
+    transform: rotate(90deg) translateY(-100%);
+}
+
+.ufv-pdf-text-layer[data-main-rotation="180"] {
+    transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.ufv-pdf-text-layer[data-main-rotation="270"] {
+    transform: rotate(270deg) translateX(-100%);
+}

@@ -14,8 +14,7 @@
     min-width: 100%;
 }
 
-.ufv-presentation-slides > .ufv-presentation-canvas {
-    display: block;
+.ufv-presentation-slides > .ufv-rotator {
     flex-shrink: 0;
 }
 

@@ -2,6 +2,22 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
+## [1.3.0] - 2026-12-08
+
+### Added
+
+- **Theme setting** (new *Appearance* tab): choose **Modern** (the current look, default) or **Classic**.
+  - **Classic** looks like a browser's built-in PDF viewer: one dark toolbar with the file name (or the Header Text) on the left; the page box ("1 / 12", or slides for presentations), zoom −/+, fit to view and rotate in the middle; and search, reload, fullscreen, download and print on the right. Pages are shown on a dark background. With *Page navigation* set to *Buttons*, previous/next arrows appear around the page box.
+- **Print**: prints the file without the rest of the page. PDFs use the browser's own PDF printing (all pages). Presentations print one slide per page. Images, Word documents, the worksheet on screen and text or code files can also be printed. Not available for video and audio.
+- **Rotate**: turns PDF pages, images and slides 90° counterclockwise per click. Search highlights stay in place on turned PDF pages. Rotation only changes the view, not the file.
+- **Download**: saves the file under its own name, for every file type.
+- **Show print button**, **Show rotate button**, **Show download button** (Yes/No, default No): add these buttons to the Modern toolbar. The Classic theme always shows them, so Studio Pro hides these settings when Classic is selected.
+- Studio Pro's design mode now shows the chosen theme and buttons.
+
+### Fixed
+
+- **Zooming long PDFs no longer slows down or crashes the page.** Every zoom step used to redraw several pages at full screen resolution with no upper limit, which on long, image-heavy documents could use up the browser's memory. Now at most two pages are drawn at a time, each page has a memory limit, pages that scroll out of view release their memory, and fewer pages are prepared ahead of time. Zooming also no longer rebuilds each page's text for search and selection.
+
 ## [1.2.4] - 2026-12-03
 
 ### Added

@@ -289,3 +289,18 @@
         padding: 10px;
     }
 }
+
+/* Box for turned content (rotate button): sized to the turned content, with
+   the content centered in it and turned by an inline transform. */
+.ufv-rotator {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.ufv-rotator > * {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: block;
+    max-width: none;
+}

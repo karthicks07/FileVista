@@ -4,6 +4,8 @@ import * as XLSX from "xlsx";
 import { fetchFileBuffer, getErrorMessage, hasZipSignature } from "../utils/fileFetch";
 import { PageNavigation, findPageAtScroll, scrollToElement, useVisiblePages } from "../utils/pageScroll";
 import { useSettledValue, useZoomScrollAnchor } from "../utils/zoom";
+import { printImages } from "../utils/fileActions";
+import { getRotatedBox, usePagePosition, usePrintAction, useViewerHost } from "../utils/viewerHost";
 import {
     EMPTY_SEARCH_RESULT,
     MAX_SEARCH_MATCHES,
@@ -26,6 +28,8 @@ interface PresentationPreviewProps {
 /** Slides are drawn on a 16:9 canvas; other ratios are letterboxed. */
 const SLIDE_ASPECT_RATIO = 16 / 9;
 const MAX_FIT_WIDTH = 1280;
+/** Width each slide is drawn at for printing (CSS pixels). */
+const PRINT_SLIDE_WIDTH = 1600;
 
 type ViewerTask = (viewer: PPTXViewer, canvas: HTMLCanvasElement) => Promise<unknown>;
 
@@ -95,6 +99,9 @@ function readSlideTexts(buffer: ArrayBuffer): string[] {
 }
 
 export function PresentationPreview({ url, fileName, zoom, pageNavigation }: PresentationPreviewProps): ReactNode {
+    const { theme, rotation } = useViewerHost();
+    const classic = theme === "classic";
+    const sideways = rotation % 180 !== 0;
     const scrollMode = pageNavigation === "scroll";
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const viewerRef = useRef<PPTXViewer | null>(null);
@@ -214,9 +221,14 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
 
     // 100 % = slide fitted inside the viewer (scroll mode: fitted to the
     // width, as slides follow each other); zoom enlarges it from there.
+    // Turned a quarter, the slide's height runs across the viewer.
     const fitWidth = Math.max(
         0,
-        scrollMode
+        sideways
+            ? scrollMode
+                ? Math.min(MAX_FIT_WIDTH, bodySize.width * SLIDE_ASPECT_RATIO)
+                : Math.min(MAX_FIT_WIDTH, bodySize.height, bodySize.width * SLIDE_ASPECT_RATIO)
+            : scrollMode
             ? Math.min(MAX_FIT_WIDTH, bodySize.width)
             : Math.min(MAX_FIT_WIDTH, bodySize.width, bodySize.height * SLIDE_ASPECT_RATIO)
     );
@@ -226,7 +238,8 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
     // Slides are resized at once on every zoom step (CSS size) and redrawn
     // sharply once the size stops changing; the same part stays in view.
     const drawWidth = useSettledValue(displayWidth);
-    useZoomScrollAnchor(bodyElement, displayWidth);
+    useZoomScrollAnchor(bodyElement, `${displayWidth}|${rotation}`);
+    const slideBox = getRotatedBox(displayWidth, displayHeight, rotation);
 
     // Re-render at the displayed size (sharp at any zoom level). PPTXViewer
     // reads the canvas' CSS pixel size to pick its drawing resolution.
@@ -389,6 +402,55 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentMatch, ready, scrollMode, enqueue]);
 
+    // Classic toolbar: slide box. Print: every slide as a picture.
+    usePagePosition(ready ? { page: currentSlide + 1, count: slideCount, unit: "slide" } : null, page =>
+        goToSlide(page - 1)
+    );
+
+    const currentSlideRef = useRef(currentSlide);
+    useEffect(() => {
+        currentSlideRef.current = currentSlide;
+    }, [currentSlide]);
+
+    const printSlides = (): Promise<void> =>
+        new Promise<string[]>((resolve, reject) => {
+            enqueue(async (viewer, mainCanvas) => {
+                // PPTXViewer sizes its drawing from the canvas' CSS size, so the
+                // canvas must be in the page (off screen).
+                const canvas = document.createElement("canvas");
+                Object.assign(canvas.style, {
+                    position: "fixed",
+                    left: "-10000px",
+                    top: "0",
+                    width: `${PRINT_SLIDE_WIDTH}px`,
+                    height: `${Math.round(PRINT_SLIDE_WIDTH / SLIDE_ASPECT_RATIO)}px`
+                });
+                document.body.appendChild(canvas);
+
+                try {
+                    const images: string[] = [];
+
+                    for (let index = 0; index < slideCount; index++) {
+                        await viewer.renderSlide(index, canvas, { scale: 1, quality: "high" });
+                        images.push(canvas.toDataURL("image/png"));
+                    }
+
+                    if (!scrollMode) {
+                        // Show the slide that was on screen again.
+                        await viewer.goToSlide(currentSlideRef.current, mainCanvas);
+                    }
+
+                    resolve(images);
+                } catch (reason) {
+                    reject(reason);
+                } finally {
+                    canvas.remove();
+                }
+            });
+        }).then(printImages);
+
+    usePrintAction(ready ? printSlides : null);
+
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
         if (event.target !== event.currentTarget) {
             return;
@@ -405,8 +467,9 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
 
     return (
         <div className="ufv-viewer ufv-presentation-viewer">
-            {/* Scroll mode needs no slide buttons: the footer shows the slide. */}
-            {ready && !scrollMode && (
+            {/* Scroll mode needs no slide buttons: the footer shows the slide.
+                The Classic theme shows the slide box in its toolbar instead. */}
+            {ready && !scrollMode && !classic && (
                 <div className="ufv-viewer-bar">
                     <div className="ufv-viewer-bar-group ufv-viewer-bar-group--center">
                         <button
@@ -462,16 +525,25 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
                     <>
                         {/* The viewer's own canvas: shown in buttons mode; in
                             scroll mode it stays hidden and slides get their own. */}
-                        <canvas
-                            ref={canvasRef}
-                            className="ufv-viewer-center-item ufv-viewer-page ufv-presentation-canvas"
+                        <div
+                            className="ufv-viewer-center-item ufv-rotator"
                             style={{
                                 visibility: ready ? "visible" : "hidden",
                                 display: scrollMode ? "none" : undefined,
-                                width: displayWidth || undefined,
-                                height: displayHeight || undefined
+                                width: slideBox.boxWidth || undefined,
+                                height: slideBox.boxHeight || undefined
                             }}
-                        />
+                        >
+                            <canvas
+                                ref={canvasRef}
+                                className="ufv-viewer-page ufv-presentation-canvas"
+                                style={{
+                                    width: displayWidth || undefined,
+                                    height: displayHeight || undefined,
+                                    transform: slideBox.transform
+                                }}
+                            />
+                        </div>
 
                         {scrollMode && ready && (
                             <div className="ufv-presentation-slides">
@@ -481,6 +553,7 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
                                         index={index}
                                         width={displayWidth}
                                         height={displayHeight}
+                                        rotation={rotation}
                                         onElement={handleSlideElement}
                                         onCanvas={handleSlideCanvas}
                                     />
@@ -491,7 +564,7 @@ export function PresentationPreview({ url, fileName, zoom, pageNavigation }: Pre
                 )}
             </div>
 
-            {ready && (
+            {ready && !classic && (
                 <div className="ufv-viewer-footer">
                     <span>
                         {scrollMode && slideCount > 1
@@ -511,27 +584,30 @@ interface SlideCanvasProps {
     index: number;
     width: number;
     height: number;
+    rotation: number;
     onElement: (index: number, element: HTMLElement | null) => void;
     onCanvas: (index: number, canvas: HTMLCanvasElement | null) => void;
 }
 
 /** Scroll mode: one slide. Its canvas is drawn by PresentationPreview when it comes into view. */
-function SlideCanvas({ index, width, height, onElement, onCanvas }: SlideCanvasProps): ReactNode {
-    const setCanvas = useCallback(
-        (canvas: HTMLCanvasElement | null) => {
-            onElement(index, canvas);
-            onCanvas(index, canvas);
-        },
-        [index, onElement, onCanvas]
-    );
+function SlideCanvas({ index, width, height, rotation, onElement, onCanvas }: SlideCanvasProps): ReactNode {
+    const setBox = useCallback((element: HTMLElement | null) => onElement(index, element), [index, onElement]);
+    const setCanvas = useCallback((canvas: HTMLCanvasElement | null) => onCanvas(index, canvas), [index, onCanvas]);
+    const box = getRotatedBox(width, height, rotation);
 
     return (
-        <canvas
-            ref={setCanvas}
-            className="ufv-viewer-page ufv-presentation-canvas"
+        <div
+            ref={setBox}
+            className="ufv-rotator"
             data-slide={index + 1}
-            aria-label={`Slide ${index + 1}`}
-            style={{ width, height }}
-        />
+            style={{ width: box.boxWidth, height: box.boxHeight }}
+        >
+            <canvas
+                ref={setCanvas}
+                className="ufv-viewer-page ufv-presentation-canvas"
+                aria-label={`Slide ${index + 1}`}
+                style={{ width, height, transform: box.transform }}
+            />
+        </div>
     );
 }

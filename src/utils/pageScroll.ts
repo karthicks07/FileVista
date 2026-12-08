@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type PageNavigation = "scroll" | "buttons";
 
 /** Pages within this distance of the visible area are drawn in advance. */
-const PRELOAD_MARGIN = "150% 0px";
+const PRELOAD_MARGIN = "50% 0px";
 
 /**
  * Tracks which pages are on or near the screen inside `root`, so a long

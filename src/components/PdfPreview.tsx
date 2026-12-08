@@ -18,6 +18,8 @@ import {
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
 import { PageNavigation, findPageAtScroll, scrollToElement, useVisiblePages } from "../utils/pageScroll";
 import { useSettledValue, useZoomScrollAnchor } from "../utils/zoom";
+import { printPdf } from "../utils/fileActions";
+import { usePagePosition, usePrintAction, useViewerHost } from "../utils/viewerHost";
 import {
     EMPTY_SEARCH_RESULT,
     MAX_SEARCH_MATCHES,
@@ -87,11 +89,60 @@ function getPageScale(size: PageSize, availableWidth: number, zoom: number): num
 
 const NO_MATCHES: PdfMatch[] = [];
 
+/**
+ * Largest canvas drawn for one page (pixels, about 32 MB). Beyond it the page
+ * is drawn at a lower resolution and stretched: very high zoom levels on
+ * high-density screens would otherwise need hundreds of MB per page.
+ */
+const MAX_CANVAS_PIXELS = 8_000_000;
+
+/** Screen pixels per CSS pixel for a page of this CSS size, within MAX_CANVAS_PIXELS. */
+function getOutputScale(cssWidth: number, cssHeight: number): number {
+    const deviceScale = window.devicePixelRatio || 1;
+    const area = cssWidth * cssHeight;
+
+    return area * deviceScale * deviceScale > MAX_CANVAS_PIXELS ? Math.sqrt(MAX_CANVAS_PIXELS / area) : deviceScale;
+}
+
+/** How many pages may draw at the same time. */
+const MAX_CONCURRENT_RENDERS = 2;
+
+/** A counter that lets at most `limit` callers in at a time; the others wait in order. */
+function createSlots(limit: number): { acquire: () => Promise<void>; release: () => void } {
+    let active = 0;
+    const waiting: Array<() => void> = [];
+
+    return {
+        acquire: () => {
+            if (active < limit) {
+                active++;
+                return Promise.resolve();
+            }
+
+            return new Promise(resolve =>
+                waiting.push(() => {
+                    active++;
+                    resolve();
+                })
+            );
+        },
+        release: () => {
+            active--;
+            waiting.shift()?.();
+        }
+    };
+}
+
+/** Shared by every page of every PDF on the page. */
+const renderSlots = createSlots(MAX_CONCURRENT_RENDERS);
+
 interface PdfPageProps {
     pdf: PDFDocumentProxy;
     pageNumber: number;
     /** Size shown until this page's own size is known. */
     placeholderSize: PageSize;
+    /** Extra clockwise rotation in degrees, on top of the page's own rotation. */
+    rotation: number;
     availableWidth: number;
     zoom: number;
     /**
@@ -110,11 +161,13 @@ interface PdfPageProps {
 
 /** One PDF page: a canvas with the drawn page and an invisible text layer on top. */
 function PdfPage(props: PdfPageProps): ReactNode {
-    const { pdf, pageNumber, placeholderSize, availableWidth, zoom, drawZoom, active, textCache } = props;
+    const { pdf, pageNumber, placeholderSize, rotation, availableWidth, zoom, drawZoom, active, textCache } = props;
     const { onElement, onTextLayer, onError } = props;
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const textLayerRef = useRef<HTMLDivElement>(null);
     const renderTaskRef = useRef<RenderTask | null>(null);
+    /** Rotation the text layer was built for; null when there is none. */
+    const textLayerRotationRef = useRef<number | null>(null);
     const [size, setSize] = useState<PageSize | null>(null);
 
     // The page's own size (pages in one PDF can differ).
@@ -135,7 +188,10 @@ function PdfPage(props: PdfPageProps): ReactNode {
         };
     }, [pdf, pageNumber]);
 
-    const pageSize = size ?? placeholderSize;
+    // Turned a quarter, the page's width and height swap.
+    const sideways = rotation % 180 !== 0;
+    const baseSize = size ?? placeholderSize;
+    const pageSize = sideways ? { width: baseSize.height, height: baseSize.width } : baseSize;
     const scale = availableWidth > 0 ? getPageScale(pageSize, availableWidth, zoom) : 0;
     const drawScale = availableWidth > 0 ? getPageScale(pageSize, availableWidth, drawZoom) : 0;
     const cssWidth = Math.floor(pageSize.width * scale);
@@ -156,11 +212,16 @@ function PdfPage(props: PdfPageProps): ReactNode {
         }
 
         if (!active) {
-            // Free the memory of pages far from the visible area.
+            // Free the memory of pages far from the visible area: the canvas,
+            // the text spans and PDF.js' decoded images and fonts of the page.
             canvas.width = 0;
             canvas.height = 0;
             layer.replaceChildren();
+            textLayerRotationRef.current = null;
             onTextLayer(pageNumber, null);
+            pdf.getPage(pageNumber)
+                .then(page => page.cleanup())
+                .catch(() => undefined);
             return;
         }
 
@@ -176,45 +237,71 @@ function PdfPage(props: PdfPageProps): ReactNode {
                 await previous.promise.catch(() => undefined);
             }
 
-            const page = await pdf.getPage(pageNumber);
+            // At most a few pages draw at the same time, so a zoom on a long,
+            // image-heavy document cannot use up the browser's memory.
+            await renderSlots.acquire();
 
-            if (cancelled) {
-                return;
-            }
-
-            const viewport = page.getViewport({ scale: drawScale });
-            const outputScale = window.devicePixelRatio || 1;
-
-            // Draw off-screen first and copy the result, so the old (stretched)
-            // page stays visible while the sharp one is drawn: no white flash.
-            const buffer = document.createElement("canvas");
-            buffer.width = Math.floor(viewport.width * outputScale);
-            buffer.height = Math.floor(viewport.height * outputScale);
-
-            const task = page.render({
-                canvas: buffer,
-                viewport,
-                transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined
-            });
-
-            renderTaskRef.current = task;
+            let buffer: HTMLCanvasElement | null = null;
+            let viewport: ReturnType<PDFPageProxy["getViewport"]>;
 
             try {
-                await task.promise;
-            } finally {
-                if (renderTaskRef.current === task) {
-                    renderTaskRef.current = null;
+                if (cancelled) {
+                    return;
                 }
+
+                const page = await pdf.getPage(pageNumber);
+
+                if (cancelled) {
+                    return;
+                }
+
+                viewport = page.getViewport({ scale: drawScale, rotation: (page.rotate + rotation) % 360 });
+                const outputScale = getOutputScale(viewport.width, viewport.height);
+
+                // Draw off-screen first and copy the result, so the old (stretched)
+                // page stays visible while the sharp one is drawn: no white flash.
+                buffer = document.createElement("canvas");
+                buffer.width = Math.floor(viewport.width * outputScale);
+                buffer.height = Math.floor(viewport.height * outputScale);
+
+                const task = page.render({
+                    canvas: buffer,
+                    viewport,
+                    transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined
+                });
+
+                renderTaskRef.current = task;
+
+                try {
+                    await task.promise;
+                } finally {
+                    if (renderTaskRef.current === task) {
+                        renderTaskRef.current = null;
+                    }
+                }
+
+                if (cancelled) {
+                    return;
+                }
+
+                canvas.width = buffer.width;
+                canvas.height = buffer.height;
+                canvas.getContext("2d")?.drawImage(buffer, 0, 0);
+            } finally {
+                // Release the off-screen copy's memory at once, not at garbage collection.
+                if (buffer) {
+                    buffer.width = 0;
+                    buffer.height = 0;
+                }
+
+                renderSlots.release();
             }
 
-            if (cancelled) {
+            // The text layer is laid out relative to the page and follows the
+            // zoom through CSS: build it only once per rotation, not per zoom.
+            if (textLayerRotationRef.current === rotation) {
                 return;
             }
-
-            canvas.width = buffer.width;
-            canvas.height = buffer.height;
-            canvas.getContext("2d")?.drawImage(buffer, 0, 0);
-            buffer.width = 0;
 
             // Invisible text on top of the canvas, positioned over the drawn
             // glyphs. Search highlights are painted on it, and it also makes
@@ -228,7 +315,14 @@ function PdfPage(props: PdfPageProps): ReactNode {
             layer.replaceChildren();
 
             try {
-                await new TextLayer({ textContentSource: content, container: layer, viewport }).render();
+                const textLayer = new TextLayer({ textContentSource: content, container: layer, viewport });
+                // The layer is sized unturned and turned by CSS (data-main-rotation).
+                // Set the size with calc(): PDF.js uses CSS round(), which
+                // older browsers do not support.
+                const { pageWidth, pageHeight } = viewport.rawDims as { pageWidth: number; pageHeight: number };
+                layer.style.width = `calc(var(--total-scale-factor) * ${pageWidth}px)`;
+                layer.style.height = `calc(var(--total-scale-factor) * ${pageHeight}px)`;
+                await textLayer.render();
             } catch (reason) {
                 // Text is optional: the page itself is already drawn.
                 console.warn("PDF text layer failed:", reason);
@@ -236,6 +330,7 @@ function PdfPage(props: PdfPageProps): ReactNode {
             }
 
             if (!cancelled) {
+                textLayerRotationRef.current = rotation;
                 onTextLayer(pageNumber, layer);
             }
         };
@@ -253,7 +348,7 @@ function PdfPage(props: PdfPageProps): ReactNode {
             cancelled = true;
             renderTaskRef.current?.cancel();
         };
-    }, [pdf, pageNumber, size, drawScale, active, textCache, onTextLayer, onError]);
+    }, [pdf, pageNumber, size, drawScale, rotation, active, textCache, onTextLayer, onError]);
 
     useEffect(() => () => onTextLayer(pageNumber, null), [onTextLayer, pageNumber]);
 
@@ -285,6 +380,8 @@ interface PdfPreviewProps {
 }
 
 export function PdfPreview({ url, fileName, zoom, pageNavigation }: PdfPreviewProps): ReactNode {
+    const { theme, rotation } = useViewerHost();
+    const classic = theme === "classic";
     const scrollMode = pageNavigation === "scroll";
     // One cache per viewer: the viewer is remounted for every file.
     const [textCache] = useState<TextCache>(() => new Map());
@@ -446,7 +543,7 @@ export function PdfPreview({ url, fileName, zoom, pageNavigation }: PdfPreviewPr
     // Pages are resized at once on every zoom step and redrawn sharply once
     // the zoom stops changing; the same part of the document stays in view.
     const drawZoom = useSettledValue(zoom);
-    useZoomScrollAnchor(bodyElement, zoom);
+    useZoomScrollAnchor(bodyElement, `${zoom}|${rotation}`);
 
     // Search: count the matches on every page of the document. Results are
     // stored with their query; until they arrive the search is "searching".
@@ -575,17 +672,25 @@ export function PdfPreview({ url, fileName, zoom, pageNavigation }: PdfPreviewPr
     };
 
     const ready = !loading && !error && pdf !== null;
+
+    // Classic toolbar: page box and print button.
+    usePagePosition(ready ? { page: pageNumber, count: pageCount, unit: "page" } : null, goToPage);
+    usePrintAction(pdf ? async () => printPdf(await pdf.getData()) : null);
+
     const shownPages = !pdf
         ? []
         : scrollMode
         ? Array.from({ length: pageCount }, (_, index) => index + 1)
         : [pageNumber];
-    const displayScale = availableWidth > 0 ? getPageScale(firstPageSize, availableWidth, zoom) / PDF_TO_CSS_UNITS : 0;
+    const firstShownSize =
+        rotation % 180 !== 0 ? { width: firstPageSize.height, height: firstPageSize.width } : firstPageSize;
+    const displayScale = availableWidth > 0 ? getPageScale(firstShownSize, availableWidth, zoom) / PDF_TO_CSS_UNITS : 0;
 
     return (
         <div className="ufv-viewer ufv-pdf-viewer">
-            {/* Scroll mode needs no page buttons: the footer shows the page. */}
-            {ready && !scrollMode && (
+            {/* Scroll mode needs no page buttons: the footer shows the page.
+                The Classic theme shows the page box in its toolbar instead. */}
+            {ready && !scrollMode && !classic && (
                 <div className="ufv-viewer-bar">
                     <div className="ufv-viewer-bar-group ufv-viewer-bar-group--center">
                         <button
@@ -667,6 +772,7 @@ export function PdfPreview({ url, fileName, zoom, pageNavigation }: PdfPreviewPr
                                     pdf={pdf}
                                     pageNumber={page}
                                     placeholderSize={firstPageSize}
+                                    rotation={rotation}
                                     availableWidth={availableWidth}
                                     zoom={zoom}
                                     drawZoom={drawZoom}
@@ -682,7 +788,7 @@ export function PdfPreview({ url, fileName, zoom, pageNavigation }: PdfPreviewPr
                 )}
             </div>
 
-            {ready && (
+            {ready && !classic && (
                 <div className="ufv-viewer-footer">
                     <span>
                         {scrollMode && pageCount > 1

@@ -3,6 +3,8 @@ import hljs from "highlight.js/lib/common";
 import "highlight.js/styles/github.css";
 import { fetchFileBuffer, getErrorMessage } from "../utils/fileFetch";
 import { SEARCH_SKIP_ATTRIBUTE, useDomSearch } from "../utils/search";
+import { escapeHtml as escapeForPrint, printHtml } from "../utils/fileActions";
+import { usePrintAction } from "../utils/viewerHost";
 import { ViewerError, ViewerStatus } from "./ViewerShell";
 import "./TextCodePreview.css";
 
@@ -121,6 +123,16 @@ export function TextCodePreview({ url, fileName, zoom }: TextCodePreviewProps): 
 
     const [textBody, setTextBody] = useState<HTMLDivElement | null>(null);
     useDomSearch(textBody, textBody, lines);
+
+    usePrintAction(
+        !loading && !error
+            ? () =>
+                  printHtml(
+                      `<pre>${escapeForPrint(content)}</pre>`,
+                      "pre { margin: 0; font: 9pt/1.45 Consolas, 'Courier New', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }"
+                  )
+            : null
+    );
 
     const copyContent = async (): Promise<void> => {
         try {
