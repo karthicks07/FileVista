@@ -2,6 +2,12 @@
 
 All notable changes to the FileVista widget are documented in this file.
 
+## [1.3.1] - 2026-12-28
+
+### Fixed
+
+- **PDFs failed to open in Mendix 11 with the React client** ("Setting up fake worker failed: Failed to fetch dynamically imported module"). The React client moves the widget script to another folder, so the PDF worker was looked up in the wrong place. The widget now finds it in both the React and the classic client.
+
 ## [1.3.0] - 2026-12-08
 
 ### Added

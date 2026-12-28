@@ -37,7 +37,15 @@ import "./PdfPreview.css";
 // Load the worker from the packaged Mendix widget assets. The version query
 // stops browsers reusing a cached worker from an older widget release: the
 // worker and the API must be the exact same PDF.js version.
-const workerUrl = new URL("./assets/pdf.worker.min.mjs", import.meta.url);
+//
+// Mendix's React client moves the widget script to /dist/chunks/, but the
+// assets stay in /dist/rapiddata/filevista/assets/.
+const scriptUrl = import.meta.url;
+const distIndex = scriptUrl.indexOf("/dist/");
+const workerUrl =
+    distIndex < 0 || scriptUrl.includes("/rapiddata/filevista/")
+        ? new URL("./assets/pdf.worker.min.mjs", scriptUrl)
+        : new URL("rapiddata/filevista/assets/pdf.worker.min.mjs", scriptUrl.slice(0, distIndex + "/dist/".length));
 workerUrl.searchParams.set("v", pdfjsVersion);
 GlobalWorkerOptions.workerSrc = workerUrl.toString();
 
